@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getStore } from '@netlify/blobs';
-import { StoreCore, cloneDb } from '../../server/store-core.js';
+import { StoreCore, cloneDb, sanitizeChefOrder } from '../../server/store-core.js';
 import { INITIAL_DB } from '../../server/seed.js';
 import { createAuthHelpers } from '../../server/auth.js';
 import { parseImageDataUrl } from '../../server/media.js';
@@ -174,6 +174,70 @@ export function createServerlessHandler({
         role: 'owner',
         slug: venue.slug,
       });
+    }
+
+    // Chef Kitchen Login & Money-Free Orders Routes (per-restaurant isolated)
+    const chefLoginMatch = pathname.match(/^\/api\/chef\/([^/]+)\/login$/);
+    if (chefLoginMatch && method === 'POST') {
+      const slug = decodeURIComponent(chefLoginMatch[1]);
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        return jsonResponse({ error: err.message }, 400);
+      }
+      const store = await loadStore();
+      const venue = store.getVenueBySlug(slug);
+      if (!venue) return jsonResponse({ error: 'Restaurant not found' }, 404);
+      if (!store.verifyChefPasscode(slug, body?.passcode)) {
+        return jsonResponse({ error: 'Incorrect chef passcode' }, 403);
+      }
+      return jsonResponse({
+        token: auth.issueChefToken(venue.slug),
+        role: 'chef',
+        slug: venue.slug,
+      });
+    }
+
+    const chefOrdersMatch = pathname.match(/^\/api\/chef\/([^/]+)\/orders$/);
+    if (chefOrdersMatch && method === 'GET') {
+      const slug = decodeURIComponent(chefOrdersMatch[1]);
+      const claims = getTokenClaims(req);
+      const authorized =
+        claims &&
+        (claims.role === 'master' ||
+          ((claims.role === 'owner' || claims.role === 'chef') && claims.slug === slug));
+      if (!authorized) {
+        return jsonResponse({ error: 'Chef kitchen authentication required' }, 401);
+      }
+      const store = await loadStore();
+      const bundle = store.getChefOrdersBundle(slug);
+      if (!bundle) return jsonResponse({ error: 'Restaurant not found' }, 404);
+      return jsonResponse(bundle);
+    }
+
+    const chefOrderStatusMatch = pathname.match(/^\/api\/chef\/([^/]+)\/orders\/([^/]+)$/);
+    if (chefOrderStatusMatch && method === 'PATCH') {
+      const slug = decodeURIComponent(chefOrderStatusMatch[1]);
+      const orderId = decodeURIComponent(chefOrderStatusMatch[2]);
+      const claims = getTokenClaims(req);
+      const authorized =
+        claims &&
+        (claims.role === 'master' ||
+          ((claims.role === 'owner' || claims.role === 'chef') && claims.slug === slug));
+      if (!authorized) {
+        return jsonResponse({ error: 'Chef kitchen authentication required' }, 401);
+      }
+      try {
+        const body = await readJsonBody(req);
+        const store = await loadStore();
+        const order = store.updateOrderStatus(slug, orderId, body?.status);
+        if (!order) return jsonResponse({ error: 'Order not found' }, 404);
+        await store.flush();
+        return jsonResponse({ order: sanitizeChefOrder(order) });
+      } catch (err) {
+        return jsonResponse({ error: err.message }, 400);
+      }
     }
 
     // Master Admin Venues List & Creation

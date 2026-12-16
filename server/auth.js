@@ -52,6 +52,15 @@ export function createAuthHelpers(masterPasscode, tokenSecret = '') {
     });
   }
 
+  function issueChefToken(slug, ttlMs = DEFAULT_TOKEN_TTL_MS) {
+    return signPayload({
+      role: 'chef',
+      slug: String(slug || ''),
+      exp: Date.now() + ttlMs,
+      nonce: crypto.randomBytes(8).toString('hex'),
+    });
+  }
+
   function verifyToken(token) {
     if (!token || typeof token !== 'string') return null;
     const dotIndex = token.indexOf('.');
@@ -77,6 +86,9 @@ export function createAuthHelpers(masterPasscode, tokenSecret = '') {
       if (payload.role === 'owner' && typeof payload.slug === 'string' && payload.slug) {
         return { role: 'owner', slug: payload.slug };
       }
+      if (payload.role === 'chef' && typeof payload.slug === 'string' && payload.slug) {
+        return { role: 'chef', slug: payload.slug };
+      }
       return null;
     } catch {
       return null;
@@ -86,6 +98,7 @@ export function createAuthHelpers(masterPasscode, tokenSecret = '') {
   return {
     issueMasterToken,
     issueOwnerToken,
+    issueChefToken,
     verifyToken,
   };
 }

@@ -255,6 +255,32 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     assert.equal(cancelAnytimeRes.status, 200);
     const { order: cancelledAnytime } = await cancelAnytimeRes.json();
     assert.equal(cancelledAnytime.status, 'cancelled');
+
+    // 11. Scoped Chef login & orders view strips all money/price/revenue fields and blocks cross-venue access
+    const chefLoginRes = await fetch(`${srv.baseUrl}/api/chef/${venue.slug}/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: venue.chefPasscode }),
+    });
+    assert.equal(chefLoginRes.status, 200);
+    const { token: chefToken } = await chefLoginRes.json();
+
+    const crossChefRes = await fetch(`${srv.baseUrl}/api/chef/roast-and-crumb/orders`, {
+      headers: { 'x-admin-token': chefToken },
+    });
+    assert.equal(crossChefRes.status, 401);
+
+    const chefOrdersRes = await fetch(`${srv.baseUrl}/api/chef/${venue.slug}/orders`, {
+      headers: { 'x-admin-token': chefToken },
+    });
+    assert.equal(chefOrdersRes.status, 200);
+    const chefBundle = await chefOrdersRes.json();
+    assert.ok(chefBundle.orders.length > 0);
+    const firstChefOrder = chefBundle.orders[0];
+    assert.equal(firstChefOrder.total, undefined);
+    assert.equal(firstChefOrder.paymentMethod, undefined);
+    assert.equal(firstChefOrder.items[0].price, undefined);
+    assert.equal(chefBundle.analytics, undefined);
   } finally {
     if (uploadedFilePath && fs.existsSync(uploadedFilePath)) {
       fs.unlinkSync(uploadedFilePath);

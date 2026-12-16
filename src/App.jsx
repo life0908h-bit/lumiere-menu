@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { MobileMenu } from './pages/MobileMenu';
 import { PrivateAdmin } from './pages/PrivateAdmin';
+import { ChefOrders } from './pages/ChefOrders';
 
 function parseRoute() {
   const path = window.location.pathname || '/';
@@ -28,6 +29,22 @@ function parseRoute() {
     return {
       page: 'owner',
       slug: decodeURIComponent(ownerMatch[1]),
+      code: params.get('code') || '',
+    };
+  }
+
+  if (path === '/chef' || path === '/chef/') {
+    return {
+      page: 'chef-root',
+      code: params.get('code') || '',
+    };
+  }
+
+  const chefMatch = path.match(/^\/chef\/([^/]+)\/?$/);
+  if (chefMatch) {
+    return {
+      page: 'chef',
+      slug: decodeURIComponent(chefMatch[1]),
       code: params.get('code') || '',
     };
   }
@@ -99,6 +116,14 @@ export default function App() {
         navigate={navigate}
       />
     );
+  }
+
+  if (route.page === 'chef') {
+    return <ChefOrders slug={route.slug} urlCode={route.code} />;
+  }
+
+  if (route.page === 'chef-root') {
+    return <ChefOrders slug={serverVenueSlug} urlCode={route.code} />;
   }
 
   if (route.page === 'menu') {

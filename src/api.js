@@ -54,6 +54,24 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ passcode }),
     }),
+  chefLogin: (slug, passcode) =>
+    request(`/api/chef/${encodeURIComponent(slug)}/login`, {
+      method: 'POST',
+      body: JSON.stringify({ passcode }),
+    }),
+  getChefOrders: (token, slug) =>
+    request(`/api/chef/${encodeURIComponent(slug)}/orders`, {
+      headers: { 'x-admin-token': token },
+    }),
+  updateChefOrderStatus: (token, slug, orderId, status) =>
+    request(
+      `/api/chef/${encodeURIComponent(slug)}/orders/${encodeURIComponent(orderId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'x-admin-token': token },
+        body: JSON.stringify({ status }),
+      }
+    ),
 
   // Master-only Venue Management
   adminListVenues: (token) =>

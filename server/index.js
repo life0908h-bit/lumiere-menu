@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
+import { sanitizeChefOrder } from './store-core.js';
 import { createAuthHelpers } from './auth.js';
 import { parseImageDataUrl } from './media.js';
 
@@ -58,6 +59,21 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
       return next();
     }
     return res.status(401).json({ error: 'Restaurant owner authentication required' });
+  }
+
+  function requireChefOrOwner(req, res, next) {
+    const token = String(req.headers['x-admin-token'] || '');
+    const slug = req.params.slug;
+    const claims = auth.verifyToken(token);
+    if (
+      claims &&
+      (claims.role === 'master' ||
+        ((claims.role === 'owner' || claims.role === 'chef') && claims.slug === slug))
+    ) {
+      req.authClaims = claims;
+      return next();
+    }
+    return res.status(401).json({ error: 'Chef kitchen authentication required' });
   }
 
   const uploadsDir = path.join(path.dirname(resolvedDbPath), 'uploads');
@@ -211,6 +227,43 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
     }
     const token = auth.issueOwnerToken(venue.slug);
     res.json({ token, role: 'owner', slug: venue.slug });
+  });
+
+  // Chef Kitchen Login & Money-Free Orders Routes (scoped only to their own restaurant!)
+  app.post('/api/chef/:slug/login', (req, res) => {
+    const venue = store.getVenueBySlug(req.params.slug);
+    if (!venue) return res.status(404).json({ error: 'Restaurant not found' });
+    const input = String(req.body?.passcode || '').trim();
+    if (!store.verifyChefPasscode(req.params.slug, input)) {
+      return res.status(403).json({ error: 'Incorrect chef passcode' });
+    }
+    const token = auth.issueChefToken(venue.slug);
+    res.json({ token, role: 'chef', slug: venue.slug });
+  });
+
+  app.get('/api/chef/:slug/orders', requireChefOrOwner, (req, res) => {
+    const bundle = store.getChefOrdersBundle(req.params.slug);
+    if (!bundle) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json(bundle);
+  });
+
+  app.patch('/api/chef/:slug/orders/:orderId', requireChefOrOwner, (req, res) => {
+    try {
+      const order = store.updateOrderStatus(
+        req.params.slug,
+        req.params.orderId,
+        req.body?.status
+      );
+      if (!order) return res.status(404).json({ error: 'Order not found' });
+      const bundle = store.getVenueBundle(req.params.slug, { includeOrders: true });
+      broadcast(req.params.slug, 'orders:changed', {
+        order,
+        analytics: bundle.analytics,
+      });
+      res.json({ order: sanitizeChefOrder(order) });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
   });
 
   // Shared Scoped Owner/Admin Venue Endpoints

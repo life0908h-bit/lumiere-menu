@@ -90,10 +90,32 @@ function isSameLocalDay(isoDate, referenceDate = new Date()) {
 }
 
 export function sanitizePublicVenue(venue) {
-  const { ownerPasscode: _hidden, ...publicFields } = venue;
+  const { ownerPasscode: _hidden, chefPasscode: _hiddenChef, ...publicFields } = venue;
   return {
     ...publicFields,
     whatsappNumber: String(publicFields.whatsappNumber || DEFAULT_WHATSAPP_NUMBER).trim(),
+  };
+}
+
+export function sanitizeChefOrder(order) {
+  return {
+    id: order.id,
+    orderNumber: order.orderNumber,
+    tableLabel: order.tableLabel,
+    customerName: order.customerName,
+    orderNote: order.orderNote || '',
+    status: order.status,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+    cancelledAt: order.cancelledAt || undefined,
+    items: (order.items || []).map((line) => ({
+      menuItemId: line.menuItemId,
+      name: line.name,
+      quantity: line.quantity,
+      variantName: line.variantName || '',
+      addons: (line.addons || []).map((a) => ({ id: a.id, name: a.name })),
+      instructions: line.instructions || '',
+    })),
   };
 }
 
@@ -236,13 +258,46 @@ export class StoreCore {
     return String(passcode || '').trim() === String(venue.ownerPasscode || '');
   }
 
+  verifyChefPasscode(slug, passcode) {
+    const venue = this.getVenueBySlug(slug);
+    if (!venue) return false;
+    const input = String(passcode || '').trim();
+    if (!input) return false;
+    return (
+      input === String(venue.chefPasscode || '') ||
+      input === String(venue.ownerPasscode || '')
+    );
+  }
+
+  getChefOrdersBundle(slug) {
+    const venue = this.getVenueBySlug(slug);
+    if (!venue) return null;
+    const orders = this.db.orders
+      .filter((o) => o.venueId === venue.id)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .map(sanitizeChefOrder);
+    return {
+      venue: {
+        id: venue.id,
+        slug: venue.slug,
+        name: venue.name,
+        emoji: venue.emoji,
+        type: venue.type,
+      },
+      orders,
+    };
+  }
+
   getVenueBundle(slug, { includePasscode = false, includeOrders = false } = {}) {
     const venue = this.getVenueBySlug(slug);
     if (!venue) return null;
     const menuItems = this.db.menuItems.filter((m) => m.venueId === venue.id);
     const analytics = this.#computeVenueAnalytics(venue);
+    const baseVenue = includePasscode
+      ? venue
+      : sanitizePublicVenue(venue);
     const result = {
-      venue: includePasscode ? venue : sanitizePublicVenue(venue),
+      venue: baseVenue,
       menuItems,
       todaysSpecial: analytics.todaysSpecial,
     };
@@ -272,6 +327,8 @@ export class StoreCore {
 
     const ownerPasscode =
       String(payload?.ownerPasscode || '').trim() || generateOwnerPasscode(name);
+    const chefPasscode =
+      String(payload?.chefPasscode || '').trim() || `CHEF${ownerPasscode.slice(0, 5)}`;
 
     const venue = {
       id: `v-${crypto.randomUUID().slice(0, 8)}`,
@@ -301,6 +358,7 @@ export class StoreCore {
         DEFAULT_WHATSAPP_NUMBER,
       tables: tables.length ? tables : ['Counter'],
       ownerPasscode,
+      chefPasscode,
       nextOrderNumber: 101,
       createdAt: new Date().toISOString(),
     };
@@ -359,6 +417,10 @@ export class StoreCore {
     if (patch.ownerPasscode !== undefined) {
       const code = String(patch.ownerPasscode).trim();
       if (code.length >= 4) venue.ownerPasscode = code;
+    }
+    if (patch.chefPasscode !== undefined) {
+      const chefCode = String(patch.chefPasscode).trim();
+      if (chefCode.length >= 4) venue.chefPasscode = chefCode;
     }
     if (patch.whatsappNumber !== undefined) {
       const cleanWa = String(patch.whatsappNumber || '').replace(/[^0-9+]/g, '').slice(0, 20);

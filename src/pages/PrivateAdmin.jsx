@@ -965,14 +965,30 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                 <div className="grid-2" style={{ alignItems: 'start' }}>
                   {/* Live Orders List */}
                   <div className="card" style={{ padding: 18, display: 'grid', gap: 12 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <h2 style={{ margin: 0, fontSize: '1.12rem', display: 'flex', alignItems: 'center', gap: 7 }}>
                         <ChefHat size={18} />
                         Live Orders ({orders.length})
                       </h2>
-                      <span className="badge" style={{ background: '#ecfdf5', color: '#065f46' }}>
-                        Auto-syncing
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => {
+                            const chefUrl = isOwnerMode
+                              ? `${window.location.origin}/chef`
+                              : `${window.location.origin}/chef/${encodeURIComponent(selectedSlug)}`;
+                            navigator.clipboard?.writeText(chefUrl);
+                            flash(`Copied Chef Orders link: ${chefUrl}`);
+                          }}
+                        >
+                          <Copy size={13} />
+                          Copy Chef Link
+                        </button>
+                        <span className="badge" style={{ background: '#ecfdf5', color: '#065f46' }}>
+                          Auto-syncing
+                        </span>
+                      </div>
                     </div>
 
                     {orders.length === 0 ? (
