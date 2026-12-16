@@ -155,14 +155,14 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     });
     assert.equal(missingNameRes.status, 400);
 
-    // 6. Customer places valid order with required name
+    // 6. Customer places valid order with required name (defaults to WhatsApp order + owner phone 8200820250)
+    assert.equal(venue.whatsappNumber, '8200820250');
     const orderRes = await fetch(`${srv.baseUrl}/api/menus/${venue.slug}/orders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         tableLabel: 'Table 1',
         customerName: 'Dev',
-        paymentMethod: 'qr_at_restro',
         items: [
           {
             menuItemId: dish1.id,
@@ -177,7 +177,7 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     assert.equal(orderRes.status, 201);
     const { order } = await orderRes.json();
     assert.equal(order.total, 460);
-    assert.equal(order.paymentMethod, 'qr_at_restro');
+    assert.equal(order.paymentMethod, 'whatsapp');
     assert.ok(new Date(order.editableUntil).getTime() > Date.now());
 
     // 7. Customer edits products within 2-minute window

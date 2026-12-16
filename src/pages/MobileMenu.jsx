@@ -11,6 +11,7 @@ import {
   Crown,
   Flame,
   MapPin,
+  MessageCircle,
   Minus,
   Pencil,
   Plus,
@@ -29,6 +30,54 @@ import {
 } from 'lucide-react';
 import { api, subscribeVenueEvents } from '../api';
 import { formatINR, getThemeCssVars } from '../themes';
+
+const DEFAULT_WHATSAPP_NUMBER = '8200820250';
+
+function normalizeWhatsAppPhone(raw) {
+  const digits = String(raw || DEFAULT_WHATSAPP_NUMBER).replace(/\D/g, '');
+  if (digits.length === 10) return `91${digits}`;
+  return digits || `91${DEFAULT_WHATSAPP_NUMBER}`;
+}
+
+function buildWhatsAppOrderUrl(venue, order, isUpdated = false) {
+  const phone = normalizeWhatsAppPhone(venue?.whatsappNumber);
+  const lines = [
+    `*${isUpdated ? 'Updated Order' : 'New Order'} — ${venue?.name || 'Restaurant'}*`,
+    `Order #${order.orderNumber}`,
+    `Customer: ${order.customerName}`,
+    `Table: ${order.tableLabel}`,
+    '',
+    '*Order Items:*',
+  ];
+
+  for (const item of order.items || []) {
+    const qty = Number(item.quantity) || 1;
+    const unitPrice = Number(item.price) || 0;
+    const lineTotal = unitPrice * qty;
+    const variantPart = item.variantName ? ` (${item.variantName})` : '';
+    lines.push(
+      `• ${qty} × ${item.name}${variantPart} — ${formatINR(lineTotal)} (${formatINR(unitPrice)} each)`
+    );
+    if (Array.isArray(item.addons) && item.addons.length > 0) {
+      lines.push(
+        `  Add-ons: ${item.addons.map((a) => `${a.name} (+${formatINR(a.price)})`).join(', ')}`
+      );
+    }
+    if (item.instructions) {
+      lines.push(`  Instructions: ${item.instructions}`);
+    }
+  }
+
+  if (order.orderNote) {
+    lines.push('');
+    lines.push(`*Order Instructions:* ${order.orderNote}`);
+  }
+
+  lines.push('');
+  lines.push(`*Total Amount: ${formatINR(order.total)}*`);
+
+  return `https://wa.me/${phone}?text=${encodeURIComponent(lines.join('\n'))}`;
+}
 
 function DishImage({ src, alt, style }) {
   const [failed, setFailed] = useState(false);
@@ -108,7 +157,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
   const [tableLabel, setTableLabel] = useState(tableParam || '');
   const [customerName, setCustomerName] = useState('');
   const [orderNote, setOrderNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('counter');
+  const [paymentMethod, setPaymentMethod] = useState('whatsapp');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState(null);
@@ -450,7 +499,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
     setTableLabel(confirmedOrder.tableLabel);
     setCustomerName(confirmedOrder.customerName);
     setOrderNote(confirmedOrder.orderNote || '');
-    setPaymentMethod(confirmedOrder.paymentMethod || 'counter');
+    setPaymentMethod(confirmedOrder.paymentMethod || 'whatsapp');
     setEditingOrderId(confirmedOrder.id);
     setSubmitError('');
     setCartOpen(true);
@@ -497,8 +546,11 @@ export function MobileMenu({ slug, tableParam, onBack }) {
       }
       setCart([]);
       setOrderNote('');
+      const wasEditing = Boolean(editingOrderId);
       setEditingOrderId(null);
       setCartOpen(false);
+      const waUrl = buildWhatsAppOrderUrl(venue, order, wasEditing);
+      window.location.assign(waUrl);
     } catch (err) {
       setSubmitError(err.message);
     } finally {
@@ -866,10 +918,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                           : `Order #${confirmedOrder.orderNumber} • ${confirmedOrder.customerName}`}
                       </div>
                       <div style={{ fontSize: '0.77rem', color: 'var(--ink-muted)' }}>
-                        {confirmedOrder.tableLabel} • {formatINR(confirmedOrder.total)} •{' '}
-                        {confirmedOrder.paymentMethod === 'qr_at_restro'
-                          ? 'Online (Scan QR at Restaurant)'
-                          : 'Pay at Counter'}
+                        {confirmedOrder.tableLabel} • {formatINR(confirmedOrder.total)} • WhatsApp Order
                       </div>
                     </div>
                   </div>
@@ -963,6 +1012,23 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                         2-minute edit window ended — order is locked
                       </div>
                     )}
+                    <a
+                      href={buildWhatsAppOrderUrl(venue, confirmedOrder)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-sm"
+                      style={{
+                        marginTop: 8,
+                        width: '100%',
+                        justifyContent: 'center',
+                        background: '#16a34a',
+                        color: '#fff',
+                        textDecoration: 'none',
+                      }}
+                    >
+                      <MessageCircle size={14} />
+                      Open Order on WhatsApp (+{normalizeWhatsAppPhone(venue?.whatsappNumber)})
+                    </a>
                   </div>
                 )}
 
@@ -1788,70 +1854,28 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                     </div>
                   </div>
 
-                  {/* Payment Options */}
-                  <div style={{ display: 'grid', gap: 8 }}>
-                    <label className="label" style={{ margin: 0 }}>Payment Option</label>
-                    <button
-                      type="button"
-                      className={`z-option-row ${paymentMethod === 'counter' ? 'selected' : ''}`}
-                      onClick={() => setPaymentMethod('counter')}
-                    >
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <Store size={18} />
-                        <span>
-                          <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>Pay at the Counter</div>
-                          <div style={{ fontSize: '0.74rem', color: 'var(--ink-muted)' }}>
-                            Pay cash, card, or UPI at the counter
-                          </div>
-                        </span>
-                      </span>
-                      <span
-                        style={{
-                          width: 18,
-                          height: 18,
-                          borderRadius: 99,
-                          border: `2px solid ${paymentMethod === 'counter' ? 'var(--venue-accent)' : 'var(--border)'}`,
-                          display: 'grid',
-                          placeItems: 'center',
-                        }}
-                      >
-                        {paymentMethod === 'counter' && (
-                          <span style={{ width: 9, height: 9, borderRadius: 99, background: 'var(--venue-accent)' }} />
-                        )}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`z-option-row ${paymentMethod === 'qr_at_restro' ? 'selected' : ''}`}
-                      onClick={() => setPaymentMethod('qr_at_restro')}
-                    >
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <QrCode size={18} />
-                        <span>
-                          <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
-                            Online Payment (Scan QR at Restaurant)
-                          </div>
-                          <div style={{ fontSize: '0.74rem', color: 'var(--ink-muted)' }}>
-                            Scan the restaurant&apos;s payment QR code to pay online
-                          </div>
-                        </span>
-                      </span>
-                      <span
-                        style={{
-                          width: 18,
-                          height: 18,
-                          borderRadius: 99,
-                          border: `2px solid ${paymentMethod === 'qr_at_restro' ? 'var(--venue-accent)' : 'var(--border)'}`,
-                          display: 'grid',
-                          placeItems: 'center',
-                        }}
-                      >
-                        {paymentMethod === 'qr_at_restro' && (
-                          <span style={{ width: 9, height: 9, borderRadius: 99, background: 'var(--venue-accent)' }} />
-                        )}
-                      </span>
-                    </button>
+                  {/* WhatsApp Owner Redirect Notice */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      padding: 12,
+                      borderRadius: 12,
+                      background: '#f0fdf4',
+                      border: '1px solid #bbf7d0',
+                      color: '#166534',
+                      fontSize: '0.82rem',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    <MessageCircle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div>
+                      <strong>Redirects to Owner&apos;s WhatsApp (+{normalizeWhatsAppPhone(venue?.whatsappNumber)})</strong>
+                      <div style={{ fontSize: '0.76rem', opacity: 0.9, marginTop: 2 }}>
+                        All dishes, quantities, INR prices, and your cooking instructions will be pre-filled in the WhatsApp message.
+                      </div>
+                    </div>
                   </div>
 
                   {submitError && (
@@ -1866,11 +1890,12 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                     className="btn btn-primary btn-lg"
                     disabled={submitting || cart.length === 0}
                   >
+                    <MessageCircle size={18} />
                     {submitting
-                      ? 'Saving...'
+                      ? 'Opening WhatsApp...'
                       : editingOrderId
-                        ? `Save Updated Order • ${formatINR(cartTotal)}`
-                        : `Confirm Order • ${formatINR(cartTotal)}`}
+                        ? `Update & Send on WhatsApp • ${formatINR(cartTotal)}`
+                        : `Send Order on WhatsApp • ${formatINR(cartTotal)}`}
                   </motion.button>
                 </form>
               </motion.div>

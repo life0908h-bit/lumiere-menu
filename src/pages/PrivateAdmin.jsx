@@ -292,6 +292,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
           fontStyle: v.fontStyle || 'modern',
           radiusStyle: v.radiusStyle || 'soft',
           tablesText: (v.tables || []).join(', '),
+          whatsappNumber: v.whatsappNumber || '8200820250',
           ownerPasscode: v.ownerPasscode || '',
         });
       }
@@ -1021,7 +1022,11 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                                   {order.status}
                                 </span>
                                 <span className="badge">
-                                  {order.paymentMethod === 'qr_at_restro' ? 'QR Pay at Restro' : 'Pay at Counter'}
+                                  {order.paymentMethod === 'whatsapp'
+                                    ? 'WhatsApp Order'
+                                    : order.paymentMethod === 'qr_at_restro'
+                                      ? 'QR Pay at Restro'
+                                      : 'WhatsApp Order'}
                                 </span>
                                 <strong style={{ fontSize: '0.95rem' }}>{formatINR(order.total)}</strong>
                               </div>
@@ -1495,13 +1500,24 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                   </div>
                 </div>
 
-                <div>
-                  <label className="label">Tables / Pickup Stations (comma-separated)</label>
-                  <input
-                    className="input"
-                    value={venueForm.tablesText}
-                    onChange={(e) => setVenueForm({ ...venueForm, tablesText: e.target.value })}
-                  />
+                <div className="grid-2">
+                  <div>
+                    <label className="label">Tables / Pickup Stations (comma-separated)</label>
+                    <input
+                      className="input"
+                      value={venueForm.tablesText}
+                      onChange={(e) => setVenueForm({ ...venueForm, tablesText: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="label">Owner WhatsApp Number (for order alerts)</label>
+                    <input
+                      className="input"
+                      placeholder="8200820250"
+                      value={venueForm.whatsappNumber || ''}
+                      onChange={(e) => setVenueForm({ ...venueForm, whatsappNumber: e.target.value })}
+                    />
+                  </div>
                 </div>
 
                 {!isOwnerMode && (

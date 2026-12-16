@@ -16,7 +16,8 @@ export const VALID_LAYOUT_STYLES = ['zomato', 'editorial', 'grid'];
 export const VALID_FONT_STYLES = ['modern', 'luxury', 'rounded'];
 export const VALID_RADIUS_STYLES = ['soft', 'pill', 'sharp'];
 export const VALID_ORDER_STATUSES = ['confirmed', 'preparing', 'ready', 'served', 'cancelled'];
-export const VALID_PAYMENT_METHODS = ['counter', 'qr_at_restro'];
+export const VALID_PAYMENT_METHODS = ['whatsapp', 'qr_at_restro', 'counter'];
+export const DEFAULT_WHATSAPP_NUMBER = '8200820250';
 export const EDIT_WINDOW_MS = 2 * 60 * 1000; // 2 minutes
 
 export function cloneDb(obj = INITIAL_DB) {
@@ -90,7 +91,10 @@ function isSameLocalDay(isoDate, referenceDate = new Date()) {
 
 export function sanitizePublicVenue(venue) {
   const { ownerPasscode: _hidden, ...publicFields } = venue;
-  return publicFields;
+  return {
+    ...publicFields,
+    whatsappNumber: String(publicFields.whatsappNumber || DEFAULT_WHATSAPP_NUMBER).trim(),
+  };
 }
 
 /**
@@ -292,6 +296,9 @@ export class StoreCore {
         ? payload.radiusStyle
         : 'soft',
       todaysSpecialItemId: String(payload?.todaysSpecialItemId || '').trim(),
+      whatsappNumber:
+        String(payload?.whatsappNumber || '').replace(/[^0-9+]/g, '').slice(0, 20) ||
+        DEFAULT_WHATSAPP_NUMBER,
       tables: tables.length ? tables : ['Counter'],
       ownerPasscode,
       nextOrderNumber: 101,
@@ -352,6 +359,10 @@ export class StoreCore {
     if (patch.ownerPasscode !== undefined) {
       const code = String(patch.ownerPasscode).trim();
       if (code.length >= 4) venue.ownerPasscode = code;
+    }
+    if (patch.whatsappNumber !== undefined) {
+      const cleanWa = String(patch.whatsappNumber || '').replace(/[^0-9+]/g, '').slice(0, 20);
+      venue.whatsappNumber = cleanWa || DEFAULT_WHATSAPP_NUMBER;
     }
     if (Array.isArray(patch.tables)) {
       const cleanTables = patch.tables.map((t) => String(t).trim()).filter(Boolean);
@@ -541,7 +552,7 @@ export class StoreCore {
       orderNote: String(payload?.orderNote || '').trim().slice(0, 500),
       paymentMethod: VALID_PAYMENT_METHODS.includes(payload?.paymentMethod)
         ? payload.paymentMethod
-        : 'counter',
+        : 'whatsapp',
       status: 'confirmed',
       items: normalizedItems,
       total,
