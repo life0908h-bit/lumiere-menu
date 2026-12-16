@@ -281,6 +281,12 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     assert.equal(firstChefOrder.paymentMethod, undefined);
     assert.equal(firstChefOrder.items[0].price, undefined);
     assert.equal(chefBundle.analytics, undefined);
+
+    // 12. Today's Special works automatically on seeded venues even before new orders today
+    const seededSaffronRes = await fetch(`${srv.baseUrl}/api/menus/saffron-and-stone`);
+    assert.equal(seededSaffronRes.status, 200);
+    const seededSaffron = await seededSaffronRes.json();
+    assert.ok(seededSaffron.todaysSpecial && seededSaffron.todaysSpecial.name);
   } finally {
     if (uploadedFilePath && fs.existsSync(uploadedFilePath)) {
       fs.unlinkSync(uploadedFilePath);

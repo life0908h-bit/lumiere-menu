@@ -62,6 +62,7 @@ function parseRoute() {
 export default function App() {
   const [route, setRoute] = useState(parseRoute);
   const [serverVenueSlug, setServerVenueSlug] = useState(null);
+  const [chefMode, setChefMode] = useState(false);
   const [configLoaded, setConfigLoaded] = useState(false);
 
   const navigate = useCallback((to) => {
@@ -79,6 +80,7 @@ export default function App() {
         } else {
           setServerVenueSlug('roast-and-crumb');
         }
+        setChefMode(Boolean(cfg?.chefMode));
       })
       .catch(() => setServerVenueSlug('roast-and-crumb'))
       .finally(() => setConfigLoaded(true));
@@ -136,7 +138,11 @@ export default function App() {
     );
   }
 
-  // Root "/" automatically opens the restaurant's menu directly (no merged directory)
+  // Root "/" automatically opens Chef view when CHEF_MODE=true, otherwise opens the restaurant's menu directly
+  if (chefMode) {
+    return <ChefOrders slug={serverVenueSlug} urlCode={route.code || ''} />;
+  }
+
   return (
     <MobileMenu
       slug={serverVenueSlug}

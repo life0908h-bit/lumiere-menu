@@ -209,13 +209,23 @@ export class StoreCore {
     );
 
     const topToday = dishStats.find((d) => d.soldToday > 0) || null;
+    const topOverall = dishStats.find((d) => d.totalSold > 0) || null;
+    const featuredDish =
+      menuItems.find((m) => m.available && m.popular) ||
+      menuItems.find((m) => m.available) ||
+      null;
+    const featuredStats = featuredDish
+      ? dishStats.find((d) => d.menuItemId === featuredDish.id) || null
+      : null;
+
     const manualDish = venue.todaysSpecialItemId
       ? dishStats.find((d) => d.menuItemId === venue.todaysSpecialItemId) || null
       : null;
+    const autoDish = topToday || topOverall || featuredStats || null;
     const todaysSpecial = manualDish
       ? { ...manualDish, isManual: true }
-      : topToday
-        ? { ...topToday, isManual: false }
+      : autoDish
+        ? { ...autoDish, isManual: false }
         : null;
 
     const todayRevenue =

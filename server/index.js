@@ -95,10 +95,14 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
     });
   });
 
+  const chefMode =
+    process.env.CHEF_MODE === 'true' || process.argv.includes('--chef');
+
   app.get('/api/config', (_req, res) => {
     res.json({
       venueSlug: fixedVenueSlug || null,
       mode: fixedVenueSlug ? 'single-venue' : 'studio',
+      chefMode,
       realtime: 'sse',
     });
   });

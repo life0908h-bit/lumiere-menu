@@ -133,9 +133,11 @@ export function createServerlessHandler({
     if (pathname === '/api/config' && method === 'GET') {
       const store = await loadStore();
       const fixedSlug = resolveFixedVenueSlug(url, req, venueSlug, store.db.venues);
+      const chefMode = getEnv('CHEF_MODE') === 'true';
       return jsonResponse({
         venueSlug: fixedSlug || null,
         mode: fixedSlug ? 'single-venue' : 'studio',
+        chefMode,
         realtime: 'polling',
       });
     }
