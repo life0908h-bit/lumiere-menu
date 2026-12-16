@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
+import { createAuthHelpers } from './auth.js';
+import { parseImageDataUrl } from './media.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -20,11 +22,9 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
     (cliVenueArg ? cliVenueArg.slice('--venue='.length) : '') ||
     '';
   const store = new Store(resolvedDbPath);
+  const auth = createAuthHelpers(masterPasscode, process.env.TOKEN_SECRET || '');
   const app = express();
 
-  const masterTokens = new Set();
-  // Map<token, slug> for single-restaurant Owner Panel sessions
-  const ownerTokens = new Map();
   // Map<slug, Set<res>> for live SSE updates to Owner Panel & Customer Menus
   const sseClients = new Map();
 
@@ -42,7 +42,8 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
 
   function requireMasterAdmin(req, res, next) {
     const token = String(req.headers['x-admin-token'] || '');
-    if (!token || !masterTokens.has(token)) {
+    const claims = auth.verifyToken(token);
+    if (!claims || claims.role !== 'master') {
       return res.status(401).json({ error: 'Master admin authentication required' });
     }
     next();
@@ -51,8 +52,11 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
   function requireVenueAdminOrOwner(req, res, next) {
     const token = String(req.headers['x-admin-token'] || '');
     const slug = req.params.slug;
-    if (token && masterTokens.has(token)) return next();
-    if (token && ownerTokens.get(token) === slug) return next();
+    const claims = auth.verifyToken(token);
+    if (claims && (claims.role === 'master' || (claims.role === 'owner' && claims.slug === slug))) {
+      req.authClaims = claims;
+      return next();
+    }
     return res.status(401).json({ error: 'Restaurant owner authentication required' });
   }
 
@@ -61,32 +65,9 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
   app.use('/uploads', express.static(uploadsDir));
 
   function handleImageUpload(dataUrl) {
-    const raw = String(dataUrl || '').trim();
-    const match = raw.match(/^data:image\/([a-zA-Z0-9.+-]+)(?:;[^;,]+)*;base64,([A-Za-z0-9+/=\s]+)$/);
-    if (!match) {
-      throw new Error('Could not read this image format. Please choose a JPG, PNG, WebP, GIF, or AVIF image.');
-    }
-    const subtype = match[1].toLowerCase();
-    const extMap = {
-      jpeg: 'jpg',
-      jpg: 'jpg',
-      png: 'png',
-      webp: 'webp',
-      gif: 'gif',
-      avif: 'avif',
-      bmp: 'bmp',
-      'svg+xml': 'svg',
-    };
-    const ext = extMap[subtype] || 'jpg';
-    const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
-    if (buf.length === 0) {
-      throw new Error('Uploaded image file is empty');
-    }
-    if (buf.length > 10 * 1024 * 1024) {
-      throw new Error('Image must be smaller than 10 MB');
-    }
+    const { ext, buffer } = parseImageDataUrl(dataUrl);
     const filename = `dish-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-    fs.writeFileSync(path.join(uploadsDir, filename), buf);
+    fs.writeFileSync(path.join(uploadsDir, filename), buffer);
     return `/uploads/${filename}`;
   }
 
@@ -102,6 +83,7 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
     res.json({
       venueSlug: fixedVenueSlug || null,
       mode: fixedVenueSlug ? 'single-venue' : 'studio',
+      realtime: 'sse',
     });
   });
 
@@ -202,8 +184,7 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
     if (input !== masterPasscode) {
       return res.status(403).json({ error: 'Incorrect master admin passcode' });
     }
-    const token = crypto.randomBytes(24).toString('hex');
-    masterTokens.add(token);
+    const token = auth.issueMasterToken();
     res.json({ token, role: 'master' });
   });
 
@@ -228,14 +209,13 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
     if (!store.verifyOwnerPasscode(req.params.slug, input)) {
       return res.status(403).json({ error: 'Incorrect restaurant owner passcode' });
     }
-    const token = crypto.randomBytes(24).toString('hex');
-    ownerTokens.set(token, venue.slug);
+    const token = auth.issueOwnerToken(venue.slug);
     res.json({ token, role: 'owner', slug: venue.slug });
   });
 
   // Shared Scoped Owner/Admin Venue Endpoints
   app.get('/api/admin/venues/:slug/dashboard', requireVenueAdminOrOwner, (req, res) => {
-    const isMaster = masterTokens.has(String(req.headers['x-admin-token'] || ''));
+    const isMaster = req.authClaims?.role === 'master';
     const bundle = store.getVenueBundle(req.params.slug, {
       includePasscode: isMaster,
       includeOrders: true,
@@ -246,7 +226,7 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
 
   app.patch('/api/admin/venues/:slug', requireVenueAdminOrOwner, (req, res) => {
     try {
-      const isMaster = masterTokens.has(String(req.headers['x-admin-token'] || ''));
+      const isMaster = req.authClaims?.role === 'master';
       const patch = isMaster
         ? req.body
         : (() => {

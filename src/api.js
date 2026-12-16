@@ -1,3 +1,5 @@
+let detectedRealtimeMode = null;
+
 async function request(url, options = {}) {
   const res = await fetch(url, {
     headers: {
@@ -16,7 +18,11 @@ async function request(url, options = {}) {
 
 export const api = {
   // Public Customer Menu Endpoints
-  getConfig: () => request('/api/config'),
+  getConfig: async () => {
+    const data = await request('/api/config');
+    if (data?.realtime) detectedRealtimeMode = data.realtime;
+    return data;
+  },
   listMenus: () => request('/api/menus'),
   getMenu: (slug) => request(`/api/menus/${encodeURIComponent(slug)}`),
   getOrder: (slug, orderId) =>
@@ -111,12 +117,50 @@ export const api = {
 };
 
 export function subscribeVenueEvents(slug, handlers) {
-  const es = new EventSource(`/api/menus/${encodeURIComponent(slug)}/events`);
-  if (handlers.onOrdersChanged) {
-    es.addEventListener('orders:changed', (e) => handlers.onOrdersChanged(JSON.parse(e.data)));
+  let closed = false;
+  let es = null;
+  let pollTimer = null;
+
+  function startPolling() {
+    if (closed || pollTimer) return;
+    pollTimer = setInterval(() => {
+      if (closed) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (handlers.onPoll) {
+        handlers.onPoll();
+      } else {
+        handlers.onMenuChanged?.();
+      }
+    }, 5000);
   }
-  if (handlers.onMenuChanged) {
-    es.addEventListener('menu:changed', (e) => handlers.onMenuChanged(JSON.parse(e.data)));
+
+  if (detectedRealtimeMode === 'polling' || typeof EventSource === 'undefined') {
+    startPolling();
+  } else {
+    es = new EventSource(`/api/menus/${encodeURIComponent(slug)}/events`);
+    let opened = false;
+    es.addEventListener('open', () => {
+      opened = true;
+    });
+    if (handlers.onOrdersChanged) {
+      es.addEventListener('orders:changed', (e) => handlers.onOrdersChanged(JSON.parse(e.data)));
+    }
+    if (handlers.onMenuChanged) {
+      es.addEventListener('menu:changed', (e) => handlers.onMenuChanged(JSON.parse(e.data)));
+    }
+    es.onerror = () => {
+      if (!opened && es) {
+        es.close();
+        es = null;
+        detectedRealtimeMode = 'polling';
+        startPolling();
+      }
+    };
   }
-  return () => es.close();
+
+  return () => {
+    closed = true;
+    if (es) es.close();
+    if (pollTimer) clearInterval(pollTimer);
+  };
 }

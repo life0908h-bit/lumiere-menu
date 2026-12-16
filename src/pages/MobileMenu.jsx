@@ -112,6 +112,10 @@ export function MobileMenu({ slug, tableParam, onBack }) {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState(null);
+  const confirmedOrderIdRef = useRef(null);
+  useEffect(() => {
+    confirmedOrderIdRef.current = confirmedOrder?.id || null;
+  }, [confirmedOrder?.id]);
   const [editingOrderId, setEditingOrderId] = useState(null);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [cancelError, setCancelError] = useState('');
@@ -179,11 +183,22 @@ export function MobileMenu({ slug, tableParam, onBack }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, tableParam]);
 
-  // Real-time SSE updates for menu edits, stock, order status & Today's Special
+  // Real-time SSE updates (with serverless polling fallback) for menu edits, stock, order status & Today's Special
   useEffect(() => {
     const unsub = subscribeVenueEvents(slug, {
       onMenuChanged: () => {
         refreshMenuBundle().catch(() => {});
+      },
+      onPoll: () => {
+        refreshMenuBundle().catch(() => {});
+        if (confirmedOrderIdRef.current) {
+          api
+            .getOrder(slug, confirmedOrderIdRef.current)
+            .then(({ order }) => {
+              if (order) setConfirmedOrder(order);
+            })
+            .catch(() => {});
+        }
       },
       onOrdersChanged: ({ order, analytics }) => {
         if (analytics?.todaysSpecial !== undefined) {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/index.js';
+import { createServerlessHandler } from '../netlify/functions/api.js';
 
 function startTestServer() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumiere-menu-test-'));
@@ -263,4 +264,118 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     }
     await srv.close();
   }
+});
+
+test('Netlify serverless handler supports stateless tokens, Blob photo upload/serve, manual Today\'s Special, and VENUE_SLUG isolation', async () => {
+  const jsonDb = new Map();
+  const uploads = new Map();
+  const dataStore = {
+    getJson: async (key) => jsonDb.get(key) ?? null,
+    setJson: async (key, val) => {
+      jsonDb.set(key, JSON.parse(JSON.stringify(val)));
+    },
+  };
+  const uploadStore = {
+    getBuffer: async (key) => uploads.get(key) ?? null,
+    setBuffer: async (key, data, contentType) => {
+      uploads.set(key, { data, contentType });
+    },
+  };
+
+  // Cold-start instance #1 (single-venue configured)
+  const handlerA = createServerlessHandler({
+    dataStore,
+    uploadStore,
+    adminPasscode: 'netlify-secret',
+    venueSlug: 'saffron-and-stone',
+  });
+
+  const cfgRes = await handlerA(new Request('https://saffron.netlify.app/api/config'));
+  assert.equal(cfgRes.status, 200);
+  const cfg = await cfgRes.json();
+  assert.equal(cfg.venueSlug, 'saffron-and-stone');
+  assert.equal(cfg.mode, 'single-venue');
+  assert.equal(cfg.realtime, 'polling');
+
+  const menusRes = await handlerA(new Request('https://saffron.netlify.app/api/menus'));
+  const { venues } = await menusRes.json();
+  assert.equal(venues.length, 1);
+  assert.equal(venues[0].slug, 'saffron-and-stone');
+
+  // Owner logs in on instance #1
+  const ownerLogin = await handlerA(
+    new Request('https://saffron.netlify.app/api/owner/saffron-and-stone/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: 'SAFFRON2026' }),
+    })
+  );
+  assert.equal(ownerLogin.status, 200);
+  const { token: ownerToken } = await ownerLogin.json();
+
+  // Separate cold-start instance #2 verifies stateless HMAC token without shared RAM
+  const handlerB = createServerlessHandler({
+    dataStore,
+    uploadStore,
+    adminPasscode: 'netlify-secret',
+    venueSlug: 'saffron-and-stone',
+  });
+
+  const samplePng =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const uploadRes = await handlerB(
+    new Request('https://saffron.netlify.app/api/admin/venues/saffron-and-stone/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ownerToken,
+      },
+      body: JSON.stringify({ dataUrl: samplePng }),
+    })
+  );
+  assert.equal(uploadRes.status, 201);
+  const { url: photoUrl } = await uploadRes.json();
+  assert.match(photoUrl, /^\/uploads\/dish-.*\.png$/);
+
+  const blobFetch = await handlerB(new Request(`https://saffron.netlify.app${photoUrl}`));
+  assert.equal(blobFetch.status, 200);
+  assert.equal(blobFetch.headers.get('content-type'), 'image/png');
+  assert.ok((await blobFetch.arrayBuffer()).byteLength > 0);
+
+  // Add dish using uploaded Blob photo and pick it as manual Today's Special
+  const addItemRes = await handlerB(
+    new Request('https://saffron.netlify.app/api/admin/venues/saffron-and-stone/menu', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ownerToken,
+      },
+      body: JSON.stringify({
+        name: 'Truffle Dal Bukhara',
+        category: 'Mains',
+        price: 540,
+        image: photoUrl,
+        isVeg: true,
+      }),
+    })
+  );
+  assert.equal(addItemRes.status, 201);
+  const { item } = await addItemRes.json();
+
+  const patchSpecialRes = await handlerB(
+    new Request('https://saffron.netlify.app/api/admin/venues/saffron-and-stone', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ownerToken,
+      },
+      body: JSON.stringify({ todaysSpecialItemId: item.id }),
+    })
+  );
+  assert.equal(patchSpecialRes.status, 200);
+
+  const menuCheck = await handlerB(new Request('https://saffron.netlify.app/api/menus/saffron-and-stone'));
+  const menuBody = await menuCheck.json();
+  assert.equal(menuBody.todaysSpecial.name, 'Truffle Dal Bukhara');
+  assert.equal(menuBody.todaysSpecial.isManual, true);
 });
