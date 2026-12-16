@@ -234,7 +234,7 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     const { order: cancelledOrder } = await cancelRes.json();
     assert.equal(cancelledOrder.status, 'cancelled');
 
-    // 10. Expired 2-minute edit window rejects modifications
+    // 10. Order can still be cancelled anytime without 2-minute restriction
     const order2Res = await fetch(`${srv.baseUrl}/api/menus/${venue.slug}/orders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -245,19 +245,16 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
       }),
     });
     const { order: order2 } = await order2Res.json();
-    // Force editableUntil into the past to test expiration
     const stored = srv.store.getOrder(venue.slug, order2.id);
     stored.editableUntil = new Date(Date.now() - 5000).toISOString();
 
-    const expiredEdit = await fetch(
-      `${srv.baseUrl}/api/menus/${venue.slug}/orders/${order2.id}`,
-      {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: [{ menuItemId: dish1.id, quantity: 1 }] }),
-      }
+    const cancelAnytimeRes = await fetch(
+      `${srv.baseUrl}/api/menus/${venue.slug}/orders/${order2.id}/cancel`,
+      { method: 'POST' }
     );
-    assert.equal(expiredEdit.status, 400);
+    assert.equal(cancelAnytimeRes.status, 200);
+    const { order: cancelledAnytime } = await cancelAnytimeRes.json();
+    assert.equal(cancelledAnytime.status, 'cancelled');
   } finally {
     if (uploadedFilePath && fs.existsSync(uploadedFilePath)) {
       fs.unlinkSync(uploadedFilePath);

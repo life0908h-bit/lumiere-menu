@@ -13,6 +13,7 @@ import {
   MapPin,
   MessageCircle,
   Minus,
+  MoreVertical,
   Pencil,
   Plus,
   QrCode,
@@ -153,7 +154,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
   const [customInstructions, setCustomInstructions] = useState('');
   const [customQty, setCustomQty] = useState(1);
 
-  // Order & 2-Minute Edit/Cancel Window
+  // Order & Cancel Menu
   const [tableLabel, setTableLabel] = useState(tableParam || '');
   const [customerName, setCustomerName] = useState('');
   const [orderNote, setOrderNote] = useState('');
@@ -166,21 +167,14 @@ export function MobileMenu({ slug, tableParam, onBack }) {
     confirmedOrderIdRef.current = confirmedOrder?.id || null;
   }, [confirmedOrder?.id]);
   const [editingOrderId, setEditingOrderId] = useState(null);
+  const [orderMenuOpen, setOrderMenuOpen] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [cancelError, setCancelError] = useState('');
-  const [nowMs, setNowMs] = useState(Date.now());
 
   const sectionRefs = useRef({});
   const { scrollY } = useScroll();
   const coverScale = useTransform(scrollY, [0, 220], [1, 1.12]);
   const coverOpacity = useTransform(scrollY, [0, 200], [1, 0.35]);
-
-  // Tick every 1s while an order is active for live 2-minute countdown
-  useEffect(() => {
-    if (!confirmedOrder || confirmedOrder.status === 'cancelled') return;
-    const t = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [confirmedOrder]);
 
   function refreshMenuBundle() {
     return api.getMenu(slug).then((data) => {
@@ -301,14 +295,6 @@ export function MobileMenu({ slug, tableParam, onBack }) {
 
   const cartCount = cart.reduce((sum, l) => sum + l.quantity, 0);
   const cartTotal = cart.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
-
-  const editRemainingMs = confirmedOrder?.editableUntil
-    ? Math.max(0, new Date(confirmedOrder.editableUntil).getTime() - nowMs)
-    : 0;
-  const canModifyOrder =
-    Boolean(confirmedOrder) &&
-    confirmedOrder.status !== 'cancelled' &&
-    editRemainingMs > 0;
 
   function getItemCartQty(menuItemId) {
     return cart
@@ -538,7 +524,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
         : await api.placeOrder(slug, payload);
 
       setConfirmedOrder(order);
-      setNowMs(Date.now());
+      setOrderMenuOpen(false);
       try {
         localStorage.setItem(`lumiere_active_order_${slug}`, order.id);
       } catch {
@@ -868,7 +854,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
           </div>
         </div>
 
-        {/* Active Order Card with Live 2-Minute Edit / Cancel Timer */}
+        {/* Active Order Card */}
         <AnimatePresence>
           {confirmedOrder && (
             <motion.div
@@ -882,12 +868,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                 style={{
                   padding: 16,
                   borderRadius: 'var(--card-radius)',
-                  borderColor:
-                    confirmedOrder.status === 'cancelled'
-                      ? '#f43f5e'
-                      : canModifyOrder
-                        ? 'var(--venue-accent)'
-                        : '#16a34a',
+                  borderColor: 'var(--border)',
                   background: 'var(--surface)',
                 }}
               >
@@ -922,103 +903,93 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                       </div>
                     </div>
                   </div>
-                  <span
-                    className="badge"
-                    style={{
-                      textTransform: 'capitalize',
-                      background:
-                        confirmedOrder.status === 'cancelled'
-                          ? '#fee2e2'
-                          : 'var(--surface-muted)',
-                      color:
-                        confirmedOrder.status === 'cancelled'
-                          ? '#be123c'
-                          : 'var(--ink)',
-                    }}
-                  >
-                    {confirmedOrder.status}
-                  </span>
-                </div>
-
-                {/* 2-Minute Edit/Cancel Window */}
-                {confirmedOrder.status !== 'cancelled' && (
-                  <div
-                    style={{
-                      marginTop: 12,
-                      padding: 11,
-                      borderRadius: 13,
-                      background: 'var(--surface-muted)',
-                      border: '1px solid var(--border)',
-                    }}
-                  >
-                    {canModifyOrder ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, position: 'relative' }}>
+                    <span
+                      className="badge"
+                      style={{
+                        textTransform: 'capitalize',
+                        background: 'var(--surface-muted)',
+                        color: 'var(--ink)',
+                      }}
+                    >
+                      {confirmedOrder.status}
+                    </span>
+                    {confirmedOrder.status !== 'cancelled' && (
                       <>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', fontWeight: 800, color: 'var(--venue-accent)' }}>
-                            <Timer size={15} />
-                            Edit or cancel within {formatCountdown(editRemainingMs)}
-                          </span>
-                          <span style={{ fontSize: '0.72rem', color: 'var(--ink-muted)', fontWeight: 700 }}>
-                            2-min window
-                          </span>
-                        </div>
-
-                        <div
+                        <button
+                          type="button"
+                          aria-label="Order actions"
+                          onClick={() => setOrderMenuOpen((prev) => !prev)}
                           style={{
-                            height: 5,
-                            borderRadius: 99,
-                            background: 'var(--border)',
-                            overflow: 'hidden',
-                            marginBottom: 10,
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--ink-muted)',
+                            padding: 4,
+                            borderRadius: 8,
+                            display: 'grid',
+                            placeItems: 'center',
+                            cursor: 'pointer',
                           }}
                         >
+                          <MoreVertical size={17} />
+                        </button>
+                        {orderMenuOpen && (
                           <div
                             style={{
-                              height: '100%',
-                              width: `${Math.min(100, Math.max(0, (editRemainingMs / 120000) * 100))}%`,
-                              background: 'var(--venue-accent)',
-                              transition: 'width 0.8s linear',
-                            }}
-                          />
-                        </div>
-
-                        <div style={{ display: 'flex', gap: 8 }}>
-                          <button
-                            type="button"
-                            className="btn btn-dark btn-sm"
-                            style={{ flex: 1 }}
-                            onClick={startEditingActiveOrder}
-                          >
-                            <Pencil size={13} />
-                            Edit Products
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-danger-soft btn-sm"
-                            style={{ flex: 1 }}
-                            onClick={() => {
-                              setCancelError('');
-                              setConfirmCancelOpen(true);
+                              position: 'absolute',
+                              top: '100%',
+                              right: 0,
+                              marginTop: 4,
+                              minWidth: 148,
+                              background: 'var(--surface)',
+                              border: '1px solid var(--border)',
+                              borderRadius: 10,
+                              boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
+                              padding: 4,
+                              zIndex: 30,
                             }}
                           >
-                            <XCircle size={13} />
-                            Cancel Order
-                          </button>
-                        </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOrderMenuOpen(false);
+                                setCancelError('');
+                                setConfirmCancelOpen(true);
+                              }}
+                              style={{
+                                width: '100%',
+                                border: 'none',
+                                background: 'transparent',
+                                color: '#be123c',
+                                padding: '8px 10px',
+                                borderRadius: 7,
+                                fontSize: '0.82rem',
+                                fontWeight: 700,
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 7,
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                              }}
+                            >
+                              <XCircle size={14} />
+                              Cancel Order
+                            </button>
+                          </div>
+                        )}
                       </>
-                    ) : (
-                      <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <Clock size={14} />
-                        2-minute edit window ended — order is locked
-                      </div>
                     )}
+                  </div>
+                </div>
+
+                {confirmedOrder.status !== 'cancelled' && (
+                  <div style={{ marginTop: 12 }}>
                     <a
                       href={buildWhatsAppOrderUrl(venue, confirmedOrder)}
                       target="_blank"
                       rel="noreferrer"
                       className="btn btn-sm"
                       style={{
-                        marginTop: 8,
                         width: '100%',
                         justifyContent: 'center',
                         background: '#16a34a',
@@ -1924,7 +1895,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                 <div className="sheet-handle" />
                 <h3 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>Cancel Order #{confirmedOrder?.orderNumber}?</h3>
                 <p style={{ margin: '0 0 14px', fontSize: '0.88rem', color: 'var(--ink-muted)' }}>
-                  You still have {formatCountdown(editRemainingMs)} left in your 2-minute window. You can also edit your products instead.
+                  Are you sure you want to cancel this order?
                 </p>
                 {cancelError && (
                   <div style={{ color: '#be123c', fontSize: '0.85rem', fontWeight: 600, marginBottom: 12 }}>

@@ -575,9 +575,6 @@ export class StoreCore {
     if (order.status === 'cancelled') {
       throw new Error('Cancelled orders cannot be edited');
     }
-    if (Date.now() > new Date(order.editableUntil).getTime()) {
-      throw new Error('The 2-minute edit window has expired');
-    }
 
     const customerName = String(payload?.customerName ?? order.customerName).trim().slice(0, 60);
     if (!customerName) {
@@ -615,9 +612,6 @@ export class StoreCore {
     if (!order) return null;
 
     if (order.status === 'cancelled') return order;
-    if (Date.now() > new Date(order.editableUntil).getTime()) {
-      throw new Error('The 2-minute cancellation window has expired');
-    }
 
     order.status = 'cancelled';
     order.cancelledAt = new Date().toISOString();

@@ -10,6 +10,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  MoreVertical,
   Palette,
   Pencil,
   Plus,
@@ -257,6 +258,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
   });
   const [editingItem, setEditingItem] = useState(null);
   const [qrTable, setQrTable] = useState('');
+  const [openOrderMenuId, setOpenOrderMenuId] = useState(null);
 
   async function loadVenues(activeToken, preferSlug = '') {
     if (isOwnerMode) {
@@ -979,23 +981,14 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                       </div>
                     ) : (
                       orders.map((order) => {
-                        const inEditWindow =
-                          order.status !== 'cancelled' &&
-                          Date.now() < new Date(order.editableUntil || 0).getTime();
                         return (
                           <div
                             key={order.id}
                             style={{
                               padding: 13,
                               borderRadius: 14,
-                              border: `1.5px solid ${
-                                order.status === 'cancelled'
-                                  ? '#fecdd3'
-                                  : inEditWindow
-                                    ? '#fed7aa'
-                                    : 'var(--border)'
-                              }`,
-                              background: order.status === 'cancelled' ? '#fff1f2' : '#fff',
+                              border: '1px solid var(--border)',
+                              background: '#fff',
                               display: 'grid',
                               gap: 8,
                             }}
@@ -1012,12 +1005,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                                   {order.customerName}
                                 </span>
                               </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                {inEditWindow && (
-                                  <span className="badge" style={{ background: '#fff7ed', color: '#c2410c' }}>
-                                    2m edit active
-                                  </span>
-                                )}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, position: 'relative' }}>
                                 <span className="badge" style={{ textTransform: 'uppercase' }}>
                                   {order.status}
                                 </span>
@@ -1029,6 +1017,68 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                                       : 'WhatsApp Order'}
                                 </span>
                                 <strong style={{ fontSize: '0.95rem' }}>{formatINR(order.total)}</strong>
+                                {order.status !== 'cancelled' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      aria-label={`Order #${order.orderNumber} actions`}
+                                      onClick={() =>
+                                        setOpenOrderMenuId((prev) => (prev === order.id ? null : order.id))
+                                      }
+                                      style={{
+                                        border: 'none',
+                                        background: 'transparent',
+                                        color: 'var(--ink-muted)',
+                                        padding: 4,
+                                        borderRadius: 8,
+                                        display: 'grid',
+                                        placeItems: 'center',
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      <MoreVertical size={16} />
+                                    </button>
+                                    {openOrderMenuId === order.id && (
+                                      <div
+                                        style={{
+                                          position: 'absolute',
+                                          top: '100%',
+                                          right: 0,
+                                          marginTop: 4,
+                                          minWidth: 142,
+                                          background: '#fff',
+                                          border: '1px solid var(--border)',
+                                          borderRadius: 10,
+                                          boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
+                                          padding: 4,
+                                          zIndex: 30,
+                                        }}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenOrderMenuId(null);
+                                            handleOrderStatus(order.id, 'cancelled');
+                                          }}
+                                          style={{
+                                            width: '100%',
+                                            border: 'none',
+                                            background: 'transparent',
+                                            color: '#be123c',
+                                            padding: '8px 10px',
+                                            borderRadius: 7,
+                                            fontSize: '0.82rem',
+                                            fontWeight: 700,
+                                            textAlign: 'left',
+                                            cursor: 'pointer',
+                                          }}
+                                        >
+                                          Cancel Order
+                                        </button>
+                                      </div>
+                                    )}
+                                  </>
+                                )}
                               </div>
                             </div>
 
