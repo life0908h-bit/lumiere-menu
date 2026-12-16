@@ -1,0 +1,236 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../server/index.js';
+
+function startTestServer() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumiere-menu-test-'));
+  const dbPath = path.join(tmpDir, 'db.json');
+  const { app, store } = createApp({ dbPath, adminPasscode: 'secret123' });
+  return new Promise((resolve) => {
+    const server = app.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      resolve({
+        baseUrl: `http://127.0.0.1:${port}`,
+        store,
+        close: () =>
+          new Promise((done) => {
+            server.close(() => {
+              fs.rmSync(tmpDir, { recursive: true, force: true });
+              done();
+            });
+          }),
+      });
+    });
+  });
+}
+
+test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 2-min edit/cancel', async () => {
+  const srv = await startTestServer();
+  let uploadedFilePath = null;
+  try {
+    // 1. Master admin login & create restaurant with owner passcode
+    const loginRes = await fetch(`${srv.baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: 'secret123' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const { token: masterToken } = await loginRes.json();
+
+    const createVenueRes = await fetch(`${srv.baseUrl}/api/admin/venues`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': masterToken,
+      },
+      body: JSON.stringify({
+        name: 'Amber Chai House',
+        themeId: 'saffron-royal',
+        layoutStyle: 'editorial',
+        ownerPasscode: 'AMBER99',
+        tables: ['Table 1', 'Table 2'],
+      }),
+    });
+    assert.equal(createVenueRes.status, 201);
+    const { venue } = await createVenueRes.json();
+
+    // 2. Owner logs in to their scoped panel (rejected on other venues)
+    const ownerLoginRes = await fetch(`${srv.baseUrl}/api/owner/${venue.slug}/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: 'AMBER99' }),
+    });
+    assert.equal(ownerLoginRes.status, 200);
+    const { token: ownerToken } = await ownerLoginRes.json();
+
+    const crossVenueRes = await fetch(
+      `${srv.baseUrl}/api/admin/venues/roast-and-crumb/dashboard`,
+      { headers: { 'x-admin-token': ownerToken } }
+    );
+    assert.equal(crossVenueRes.status, 401);
+
+    // 3. Owner uploads a dish photo (1x1 transparent PNG)
+    const samplePng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const uploadRes = await fetch(`${srv.baseUrl}/api/admin/venues/${venue.slug}/upload`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ownerToken,
+      },
+      body: JSON.stringify({ dataUrl: samplePng }),
+    });
+    assert.equal(uploadRes.status, 201);
+    const { url: photoUrl } = await uploadRes.json();
+    assert.match(photoUrl, /^\/uploads\/dish-.*\.png$/);
+    uploadedFilePath = path.resolve('public', photoUrl.replace(/^\//, ''));
+
+    // 4. Owner adds two dishes using uploaded photo
+    const addDish1 = await fetch(`${srv.baseUrl}/api/admin/venues/${venue.slug}/menu`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ownerToken,
+      },
+      body: JSON.stringify({
+        name: 'Masala Bun Maska',
+        category: 'Bakery',
+        price: 140,
+        image: photoUrl,
+        isVeg: true,
+        variants: [
+          { name: 'Classic', priceDelta: 0 },
+          { name: 'Double Maska', priceDelta: 40 },
+        ],
+        addons: [{ name: 'Extra Cheese', price: 50 }],
+      }),
+    });
+    assert.equal(addDish1.status, 201);
+    const { item: dish1 } = await addDish1.json();
+
+    const addDish2 = await fetch(`${srv.baseUrl}/api/admin/venues/${venue.slug}/menu`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ownerToken,
+      },
+      body: JSON.stringify({
+        name: 'Saffron Kulhad Chai',
+        category: 'Drinks',
+        price: 90,
+        isVeg: true,
+      }),
+    });
+    assert.equal(addDish2.status, 201);
+    const { item: dish2 } = await addDish2.json();
+
+    // 5. Customer order requires customerName (missing name -> 400)
+    const missingNameRes = await fetch(`${srv.baseUrl}/api/menus/${venue.slug}/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tableLabel: 'Table 1',
+        customerName: '   ',
+        items: [{ menuItemId: dish1.id, quantity: 1 }],
+      }),
+    });
+    assert.equal(missingNameRes.status, 400);
+
+    // 6. Customer places valid order with required name
+    const orderRes = await fetch(`${srv.baseUrl}/api/menus/${venue.slug}/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tableLabel: 'Table 1',
+        customerName: 'Dev',
+        paymentMethod: 'qr_at_restro',
+        items: [
+          {
+            menuItemId: dish1.id,
+            quantity: 2,
+            variantId: dish1.variants[1].id,
+            addonIds: [dish1.addons[0].id],
+            instructions: 'Serve warm',
+          },
+        ],
+      }),
+    });
+    assert.equal(orderRes.status, 201);
+    const { order } = await orderRes.json();
+    assert.equal(order.total, 460);
+    assert.equal(order.paymentMethod, 'qr_at_restro');
+    assert.ok(new Date(order.editableUntil).getTime() > Date.now());
+
+    // 7. Customer edits products within 2-minute window
+    const editRes = await fetch(`${srv.baseUrl}/api/menus/${venue.slug}/orders/${order.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Dev',
+        tableLabel: 'Table 2',
+        items: [
+          { menuItemId: dish1.id, quantity: 1, variantId: dish1.variants[0].id, addonIds: [] },
+          { menuItemId: dish2.id, quantity: 3 },
+        ],
+      }),
+    });
+    assert.equal(editRes.status, 200);
+    const { order: editedOrder } = await editRes.json();
+    // 140*1 + 90*3 = 410
+    assert.equal(editedOrder.total, 410);
+    assert.equal(editedOrder.tableLabel, 'Table 2');
+
+    // 8. Owner Dashboard shows Today's Special = Saffron Kulhad Chai (3 sold today)
+    const dashRes = await fetch(
+      `${srv.baseUrl}/api/admin/venues/${venue.slug}/dashboard`,
+      { headers: { 'x-admin-token': ownerToken } }
+    );
+    assert.equal(dashRes.status, 200);
+    const dash = await dashRes.json();
+    assert.equal(dash.analytics.todaysSpecial.name, 'Saffron Kulhad Chai');
+    assert.equal(dash.analytics.todaysSpecial.soldToday, 3);
+    assert.equal(dash.analytics.todayRevenue, 410);
+
+    // 9. Customer cancels order within 2-minute window
+    const cancelRes = await fetch(
+      `${srv.baseUrl}/api/menus/${venue.slug}/orders/${order.id}/cancel`,
+      { method: 'POST' }
+    );
+    assert.equal(cancelRes.status, 200);
+    const { order: cancelledOrder } = await cancelRes.json();
+    assert.equal(cancelledOrder.status, 'cancelled');
+
+    // 10. Expired 2-minute edit window rejects modifications
+    const order2Res = await fetch(`${srv.baseUrl}/api/menus/${venue.slug}/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tableLabel: 'Table 1',
+        customerName: 'Mira',
+        items: [{ menuItemId: dish2.id, quantity: 1 }],
+      }),
+    });
+    const { order: order2 } = await order2Res.json();
+    // Force editableUntil into the past to test expiration
+    const stored = srv.store.getOrder(venue.slug, order2.id);
+    stored.editableUntil = new Date(Date.now() - 5000).toISOString();
+
+    const expiredEdit = await fetch(
+      `${srv.baseUrl}/api/menus/${venue.slug}/orders/${order2.id}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: [{ menuItemId: dish1.id, quantity: 1 }] }),
+      }
+    );
+    assert.equal(expiredEdit.status, 400);
+  } finally {
+    if (uploadedFilePath && fs.existsSync(uploadedFilePath)) {
+      fs.unlinkSync(uploadedFilePath);
+    }
+    await srv.close();
+  }
+});

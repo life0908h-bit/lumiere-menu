@@ -1,0 +1,122 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api } from './api';
+import { MobileMenu } from './pages/MobileMenu';
+import { PrivateAdmin } from './pages/PrivateAdmin';
+
+function parseRoute() {
+  const path = window.location.pathname || '/';
+  const params = new URLSearchParams(window.location.search);
+
+  const menuMatch = path.match(/^\/(?:m|v)\/([^/]+)(?:\/menu)?\/?$/);
+  if (menuMatch) {
+    return {
+      page: 'menu',
+      slug: decodeURIComponent(menuMatch[1]),
+      table: params.get('table') || '',
+    };
+  }
+
+  if (path === '/owner' || path === '/owner/') {
+    return {
+      page: 'owner-root',
+      code: params.get('code') || '',
+    };
+  }
+
+  const ownerMatch = path.match(/^\/owner\/([^/]+)\/?$/);
+  if (ownerMatch) {
+    return {
+      page: 'owner',
+      slug: decodeURIComponent(ownerMatch[1]),
+      code: params.get('code') || '',
+    };
+  }
+
+  if (path === '/admin' || path === '/admin/') {
+    return { page: 'admin' };
+  }
+
+  return {
+    page: 'root-menu',
+    table: params.get('table') || '',
+  };
+}
+
+export default function App() {
+  const [route, setRoute] = useState(parseRoute);
+  const [serverVenueSlug, setServerVenueSlug] = useState(null);
+  const [configLoaded, setConfigLoaded] = useState(false);
+
+  const navigate = useCallback((to) => {
+    window.history.pushState({}, '', to);
+    setRoute(parseRoute());
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    api
+      .getConfig()
+      .then((cfg) => {
+        if (cfg?.venueSlug) {
+          setServerVenueSlug(cfg.venueSlug);
+        } else {
+          setServerVenueSlug('roast-and-crumb');
+        }
+      })
+      .catch(() => setServerVenueSlug('roast-and-crumb'))
+      .finally(() => setConfigLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setRoute(parseRoute());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  if (!configLoaded) {
+    return null;
+  }
+
+  if (route.page === 'admin') {
+    return <PrivateAdmin navigate={navigate} />;
+  }
+
+  if (route.page === 'owner') {
+    return (
+      <PrivateAdmin
+        ownerSlug={route.slug}
+        urlCode={route.code}
+        navigate={navigate}
+      />
+    );
+  }
+
+  if (route.page === 'owner-root') {
+    return (
+      <PrivateAdmin
+        ownerSlug={serverVenueSlug}
+        urlCode={route.code}
+        navigate={navigate}
+      />
+    );
+  }
+
+  if (route.page === 'menu') {
+    return (
+      <MobileMenu
+        slug={route.slug}
+        tableParam={route.table}
+        onBack={null}
+      />
+    );
+  }
+
+  // Root "/" automatically opens the restaurant's menu directly (no merged directory)
+  return (
+    <MobileMenu
+      slug={serverVenueSlug}
+      tableParam={route.table}
+      onBack={null}
+    />
+  );
+}

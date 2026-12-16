@@ -1,0 +1,29 @@
+{
+  "name": "lumiere-menu",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c cyan,magenta \"node server/index.js\" \"vite\"",
+    "build": "vite build",
+    "start": "node server/index.js --prod",
+    "start:roast": "node server/index.js --prod --venue=roast-and-crumb",
+    "start:saffron": "node server/index.js --prod --venue=saffron-and-stone",
+    "start:nocturne": "node server/index.js --prod --venue=nocturne-rooftop",
+    "test": "node --test tests/api.test.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "lucide-react": "^0.475.0",
+    "motion": "^12.4.7",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "vite": "^6.1.0"
+  }
+}

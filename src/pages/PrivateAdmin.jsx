@@ -1,0 +1,1708 @@
+import { useEffect, useState } from 'react';
+import {
+  BarChart3,
+  Check,
+  ChefHat,
+  Copy,
+  Crown,
+  ExternalLink,
+  ImagePlus,
+  KeyRound,
+  Lock,
+  LogOut,
+  Palette,
+  Pencil,
+  Plus,
+  Printer,
+  QrCode,
+  Receipt,
+  Save,
+  Sparkles,
+  Store,
+  Trash2,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react';
+import { api, subscribeVenueEvents } from '../api';
+import { QrCodeBox } from '../components/QrCodeBox';
+import {
+  FONT_STYLES,
+  LAYOUT_STYLES,
+  RADIUS_STYLES,
+  VENUE_THEMES,
+  formatINR,
+  getVenueTheme,
+} from '../themes';
+
+const DIETARY_OPTIONS = [
+  { id: 'veg', label: 'Veg' },
+  { id: 'vegan', label: 'Vegan' },
+  { id: 'gf', label: 'Gluten-Free' },
+  { id: 'spicy', label: 'Spicy' },
+];
+
+function parseVariantsText(text) {
+  return String(text || '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const [name, delta] = p.split(':').map((s) => s.trim());
+      return { name, priceDelta: Number(delta) || 0 };
+    })
+    .filter((v) => v.name);
+}
+
+function formatVariantsText(variants) {
+  if (!Array.isArray(variants) || variants.length === 0) return '';
+  return variants.map((v) => `${v.name}:${v.priceDelta}`).join(', ');
+}
+
+function parseAddonsText(text) {
+  return String(text || '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const [name, price] = p.split(':').map((s) => s.trim());
+      return { name, price: Number(price) || 0 };
+    })
+    .filter((a) => a.name);
+}
+
+function formatAddonsText(addons) {
+  if (!Array.isArray(addons) || addons.length === 0) return '';
+  return addons.map((a) => `${a.name}:${a.price}`).join(', ');
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function PhotoUploaderField({ label, value, onChange, onUploadFile, uploading }) {
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <label className="label" style={{ margin: 0 }}>{label}</label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        {value ? (
+          <img
+            src={value}
+            alt="Preview"
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: 12,
+              objectFit: 'cover',
+              border: '1px solid var(--border)',
+              flexShrink: 0,
+            }}
+          />
+        ) : (
+          <div
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: 12,
+              border: '1px dashed var(--border)',
+              background: 'var(--surface-muted)',
+              display: 'grid',
+              placeItems: 'center',
+              color: 'var(--ink-muted)',
+              flexShrink: 0,
+            }}
+          >
+            <ImagePlus size={20} />
+          </div>
+        )}
+        <div style={{ flex: 1, minWidth: 200, display: 'grid', gap: 7 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <label
+              className="btn btn-outline btn-sm"
+              style={{ cursor: uploading ? 'wait' : 'pointer' }}
+            >
+              <ImagePlus size={14} />
+              {uploading ? 'Uploading...' : 'Upload Photo'}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                style={{ display: 'none' }}
+                disabled={uploading}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (file) await onUploadFile(file);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            {value && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onChange('')}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+
+          <input
+            className="input"
+            style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+            placeholder="Or paste image URL (https://...)"
+            value={value || ''}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
+  const isOwnerMode = Boolean(ownerSlug);
+  const tokenStorageKey = isOwnerMode
+    ? `lumiere_owner_token_${ownerSlug}`
+    : 'lumiere_admin_token';
+
+  const [token, setToken] = useState(() => {
+    try {
+      return sessionStorage.getItem(tokenStorageKey) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [passcode, setPasscode] = useState(urlCode || '');
+  const [authError, setAuthError] = useState('');
+
+  const [venues, setVenues] = useState([]);
+  const [selectedSlug, setSelectedSlug] = useState(ownerSlug || '');
+  const [bundle, setBundle] = useState(null);
+  const [tab, setTab] = useState('orders'); // orders | menu | style | qr
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [copiedId, setCopiedId] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  const [venueForm, setVenueForm] = useState(null);
+  const [creatingVenue, setCreatingVenue] = useState(false);
+  const [newVenue, setNewVenue] = useState({
+    name: '',
+    type: 'restaurant',
+    emoji: '🍽️',
+    tagline: '',
+    address: '',
+    coverImage: '/images/bistro-dish.jpg',
+    themeId: 'zomato-crimson',
+    accentColor: '#E23744',
+    layoutStyle: 'zomato',
+    fontStyle: 'modern',
+    radiusStyle: 'soft',
+    tablesText: 'Table 1, Table 2, Table 3, Table 4, Counter',
+  });
+
+  const [newItem, setNewItem] = useState({
+    name: '',
+    category: 'Signature Dishes',
+    price: '',
+    description: '',
+    image: '',
+    prepMinutes: 10,
+    isVeg: true,
+    dietary: ['veg'],
+    popular: false,
+    variantsText: '',
+    addonsText: '',
+  });
+  const [editingItem, setEditingItem] = useState(null);
+  const [qrTable, setQrTable] = useState('');
+
+  async function loadVenues(activeToken, preferSlug = '') {
+    if (isOwnerMode) {
+      setSelectedSlug(ownerSlug);
+      return;
+    }
+    const data = await api.adminListVenues(activeToken);
+    const list = data.venues || [];
+    setVenues(list);
+    const target =
+      preferSlug ||
+      (selectedSlug && list.some((v) => v.slug === selectedSlug) ? selectedSlug : list[0]?.slug || '');
+    setSelectedSlug(target);
+  }
+
+  function refreshDashboard(activeToken = token, slug = selectedSlug) {
+    if (!activeToken || !slug) return Promise.resolve();
+    return api.getVenueDashboard(activeToken, slug).then((data) => {
+      setBundle(data);
+      const v = data.venue;
+      setVenueForm({
+        name: v.name,
+        type: v.type,
+        emoji: v.emoji,
+        tagline: v.tagline,
+        address: v.address || '',
+        coverImage: v.coverImage || '/images/bistro-dish.jpg',
+        rating: v.rating || 4.8,
+        prepEstimate: v.prepEstimate || '12–18 mins',
+        themeId: v.themeId || 'zomato-crimson',
+        accentColor: v.accentColor || '#E23744',
+        layoutStyle: v.layoutStyle || 'zomato',
+        fontStyle: v.fontStyle || 'modern',
+        radiusStyle: v.radiusStyle || 'soft',
+        tablesText: (v.tables || []).join(', '),
+        ownerPasscode: v.ownerPasscode || '',
+      });
+    });
+  }
+
+  // Auto-unlock owner link when ?code=... is provided
+  useEffect(() => {
+    if (isOwnerMode && urlCode && !token) {
+      api
+        .ownerLogin(ownerSlug, urlCode)
+        .then((res) => {
+          setToken(res.token);
+          try {
+            sessionStorage.setItem(tokenStorageKey, res.token);
+          } catch {
+            // ignore
+          }
+        })
+        .catch((err) => setAuthError(err.message));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOwnerMode, ownerSlug, urlCode]);
+
+  useEffect(() => {
+    if (!token) return;
+    loadVenues(token).catch(() => {
+      setToken('');
+      try {
+        sessionStorage.removeItem(tokenStorageKey);
+      } catch {
+        // ignore
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  useEffect(() => {
+    if (!token || !selectedSlug) return;
+    refreshDashboard(token, selectedSlug).catch((err) => setErrorMsg(err.message));
+    setQrTable('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, selectedSlug]);
+
+  // Live SSE order & dish analytics updates in Owner Panel
+  useEffect(() => {
+    if (!token || !selectedSlug) return;
+    const unsub = subscribeVenueEvents(selectedSlug, {
+      onOrdersChanged: () => {
+        refreshDashboard(token, selectedSlug).catch(() => {});
+      },
+      onMenuChanged: () => {
+        refreshDashboard(token, selectedSlug).catch(() => {});
+      },
+    });
+    return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, selectedSlug]);
+
+  function flash(msg) {
+    setErrorMsg('');
+    setStatusMsg(msg);
+    setTimeout(() => setStatusMsg(''), 3000);
+  }
+
+  function copyText(id, text) {
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(''), 2000);
+    });
+  }
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    setAuthError('');
+    try {
+      const res = isOwnerMode
+        ? await api.ownerLogin(ownerSlug, passcode)
+        : await api.adminLogin(passcode);
+      setToken(res.token);
+      try {
+        sessionStorage.setItem(tokenStorageKey, res.token);
+      } catch {
+        // ignore
+      }
+      setPasscode('');
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  function handleLogout() {
+    setToken('');
+    try {
+      sessionStorage.removeItem(tokenStorageKey);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleUploadImage(file, onSuccess) {
+    setUploadingPhoto(true);
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const { url } = await api.uploadDishPhoto(token, selectedSlug, dataUrl);
+      onSuccess(url);
+      flash('Photo uploaded!');
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
+  async function handleSaveStyleAndVenue(e) {
+    e.preventDefault();
+    try {
+      const tables = venueForm.tablesText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      await api.updateVenue(token, selectedSlug, { ...venueForm, tables });
+      await refreshDashboard(token, selectedSlug);
+      if (!isOwnerMode) await loadVenues(token, selectedSlug);
+      flash('Restaurant style, photos & details saved.');
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  async function handleCreateVenue(e) {
+    e.preventDefault();
+    try {
+      const tables = newVenue.tablesText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const { venue } = await api.adminCreateVenue(token, { ...newVenue, tables });
+      setCreatingVenue(false);
+      setNewVenue({
+        name: '',
+        type: 'restaurant',
+        emoji: '🍽️',
+        tagline: '',
+        address: '',
+        coverImage: '/images/bistro-dish.jpg',
+        themeId: 'zomato-crimson',
+        accentColor: '#E23744',
+        layoutStyle: 'zomato',
+        fontStyle: 'modern',
+        radiusStyle: 'soft',
+        tablesText: 'Table 1, Table 2, Table 3, Table 4, Counter',
+      });
+      await loadVenues(token, venue.slug);
+      setTab('menu');
+      flash(`Created "${venue.name}" • Owner passcode: ${venue.ownerPasscode}`);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  async function handleAddDish(e) {
+    e.preventDefault();
+    try {
+      const { item } = await api.addMenuItem(token, selectedSlug, {
+        ...newItem,
+        price: Number(newItem.price),
+        prepMinutes: Number(newItem.prepMinutes) || 10,
+        variants: parseVariantsText(newItem.variantsText),
+        addons: parseAddonsText(newItem.addonsText),
+      });
+      await refreshDashboard(token, selectedSlug);
+      setNewItem({
+        name: '',
+        category: newItem.category,
+        price: '',
+        description: '',
+        image: newItem.image,
+        prepMinutes: 10,
+        isVeg: true,
+        dietary: ['veg'],
+        popular: false,
+        variantsText: '',
+        addonsText: '',
+      });
+      flash(`Added "${item.name}" to menu.`);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  async function handleSaveEditedDish(e) {
+    e.preventDefault();
+    if (!editingItem) return;
+    try {
+      const { item } = await api.updateMenuItem(token, selectedSlug, editingItem.id, {
+        name: editingItem.name,
+        category: editingItem.category,
+        price: Number(editingItem.price),
+        description: editingItem.description,
+        image: editingItem.image,
+        prepMinutes: Number(editingItem.prepMinutes) || 10,
+        isVeg: Boolean(editingItem.isVeg),
+        dietary: editingItem.dietary || [],
+        popular: Boolean(editingItem.popular),
+        available: editingItem.available !== false,
+        variants: parseVariantsText(editingItem.variantsText),
+        addons: parseAddonsText(editingItem.addonsText),
+      });
+      setEditingItem(null);
+      await refreshDashboard(token, selectedSlug);
+      flash(`Updated "${item.name}".`);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  async function handleToggleAvailable(item) {
+    try {
+      await api.updateMenuItem(token, selectedSlug, item.id, {
+        available: !item.available,
+      });
+      await refreshDashboard(token, selectedSlug);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  async function handleDeleteDish(itemId) {
+    try {
+      await api.deleteMenuItem(token, selectedSlug, itemId);
+      await refreshDashboard(token, selectedSlug);
+      flash('Dish deleted.');
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  async function handleOrderStatus(orderId, status) {
+    try {
+      await api.updateOrderStatus(token, selectedSlug, orderId, status);
+      await refreshDashboard(token, selectedSlug);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  function toggleDietary(tag, setter) {
+    setter((prev) => ({
+      ...prev,
+      dietary: (prev.dietary || []).includes(tag)
+        ? prev.dietary.filter((d) => d !== tag)
+        : [...(prev.dietary || []), tag],
+    }));
+  }
+
+  // Passcode Lock Screen
+  if (!token) {
+    return (
+      <div style={{ minHeight: '100dvh', background: '#090807', color: '#FAF6F0', display: 'grid', placeItems: 'center', padding: 20 }}>
+        <div
+          style={{
+            width: '100%',
+            maxWidth: 410,
+            background: '#14120F',
+            border: '1px solid #2E271C',
+            borderRadius: 24,
+            padding: 28,
+            boxShadow: '0 24px 60px rgba(0,0,0,0.65)',
+          }}
+        >
+          <div
+            style={{
+              width: 52,
+              height: 52,
+              borderRadius: 15,
+              background: 'rgba(229,184,105,0.12)',
+              border: '1px solid rgba(229,184,105,0.3)',
+              color: '#E5B869',
+              display: 'grid',
+              placeItems: 'center',
+              marginBottom: 14,
+            }}
+          >
+            <Lock size={22} />
+          </div>
+          <h1 style={{ margin: '0 0 6px', fontSize: '1.4rem' }}>
+            {isOwnerMode ? 'Restaurant Owner Panel' : 'Creator Admin Studio'}
+          </h1>
+          <p style={{ margin: '0 0 18px', fontSize: '0.86rem', color: '#BFB6A9' }}>
+            {isOwnerMode
+              ? `Sign in with your owner passcode for "${ownerSlug}" to track orders, Today's Special, dishes & photos.`
+              : 'Sign in to manage all restaurants, assign themes, and share owner panels.'}
+          </p>
+
+          <form onSubmit={handleLogin} style={{ display: 'grid', gap: 12 }}>
+            <div>
+              <label className="label" style={{ color: '#BFB6A9' }}>
+                {isOwnerMode ? 'Restaurant Owner Passcode' : 'Master Admin Passcode'}
+              </label>
+              <input
+                type="password"
+                className="input"
+                style={{ background: '#090807', color: '#FAF6F0', borderColor: '#2E271C' }}
+                required
+                placeholder="Enter passcode"
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value)}
+              />
+            </div>
+
+            {authError && (
+              <div style={{ color: '#fb7185', fontSize: '0.84rem', fontWeight: 600 }}>
+                {authError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="btn btn-lg"
+              style={{ background: '#E5B869', color: '#090807', fontWeight: 800 }}
+            >
+              <KeyRound size={17} />
+              Unlock Owner Panel
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const activeVenue = bundle?.venue;
+  const analytics = bundle?.analytics;
+  const orders = bundle?.orders || [];
+  const activeAccent = getVenueTheme(activeVenue?.themeId, activeVenue?.accentColor).accent;
+  const menuUrl = activeVenue
+    ? isOwnerMode
+      ? `${window.location.origin}/${qrTable ? `?table=${encodeURIComponent(qrTable)}` : ''}`
+      : `${window.location.origin}/m/${encodeURIComponent(activeVenue.slug)}${
+          qrTable ? `?table=${encodeURIComponent(qrTable)}` : ''
+        }`
+    : '';
+  const ownerShareUrl = activeVenue?.ownerPasscode
+    ? `${window.location.origin}/owner/${encodeURIComponent(activeVenue.slug)}?code=${encodeURIComponent(activeVenue.ownerPasscode)}`
+    : '';
+
+  return (
+    <div style={{ minHeight: '100dvh', background: '#F4F5F7', color: '#1C1C1C' }}>
+      <div className="admin-container">
+        {/* Header */}
+        <div
+          className="no-print"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            marginBottom: 18,
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <h1 style={{ margin: 0, fontSize: '1.5rem' }}>
+                {activeVenue ? `${activeVenue.emoji} ${activeVenue.name}` : 'Owner Panel'}
+              </h1>
+              <span className="badge" style={{ background: '#18181b', color: '#fff' }}>
+                {isOwnerMode ? 'Restaurant Owner Panel' : 'Master Admin'}
+              </span>
+            </div>
+            <p style={{ margin: '4px 0 0', color: 'var(--ink-muted)', fontSize: '0.88rem' }}>
+              Track live orders, Today&apos;s Special dish, manage menu photos, INR prices & custom theme
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {activeVenue && (
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() =>
+                  navigate(
+                    isOwnerMode
+                      ? '/?table=Table+1'
+                      : `/m/${encodeURIComponent(activeVenue.slug)}?table=Table+1`
+                  )
+                }
+              >
+                <ExternalLink size={15} />
+                Open Customer Menu
+              </button>
+            )}
+            {!isOwnerMode && (
+              <button type="button" className="btn btn-dark" onClick={() => setCreatingVenue(true)}>
+                <Plus size={16} />
+                Add Restaurant
+              </button>
+            )}
+            <button type="button" className="btn btn-outline" onClick={handleLogout}>
+              <LogOut size={15} />
+              Lock
+            </button>
+          </div>
+        </div>
+
+        {/* Master Admin: Venue Switcher & Owner Panel Handoff Bar */}
+        {!isOwnerMode && (
+          <div className="card no-print" style={{ padding: 14, marginBottom: 18, display: 'grid', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {venues.map((v) => {
+                const vAcc = getVenueTheme(v.themeId, v.accentColor).accent;
+                const isSelected = selectedSlug === v.slug;
+                return (
+                  <button
+                    key={v.slug}
+                    type="button"
+                    className={`chip ${isSelected ? 'active' : ''}`}
+                    style={isSelected ? { background: vAcc, color: '#fff' } : {}}
+                    onClick={() => setSelectedSlug(v.slug)}
+                  >
+                    <span>{v.emoji}</span>
+                    <span>{v.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeVenue?.ownerPasscode && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: '#F8FAFC',
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  fontSize: '0.82rem',
+                }}
+              >
+                <div>
+                  <strong>Give this Panel to {activeVenue.name} Owner:</strong>{' '}
+                  <span style={{ color: 'var(--ink-muted)' }}>
+                    Passcode <strong style={{ color: '#18181b' }}>{activeVenue.ownerPasscode}</strong>
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => copyText('owner-url', ownerShareUrl)}
+                  >
+                    {copiedId === 'owner-url' ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedId === 'owner-url' ? 'Copied Owner Link' : 'Copy Owner Link'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-sm"
+                    onClick={() =>
+                      navigate(`/owner/${encodeURIComponent(activeVenue.slug)}?code=${encodeURIComponent(activeVenue.ownerPasscode)}`)
+                    }
+                  >
+                    Open Owner View
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {statusMsg && (
+          <div
+            className="no-print"
+            style={{
+              marginBottom: 16,
+              padding: '11px 14px',
+              borderRadius: 12,
+              background: '#ecfdf5',
+              border: '1px solid #a7f3d0',
+              color: '#065f46',
+              fontWeight: 600,
+              fontSize: '0.88rem',
+            }}
+          >
+            {statusMsg}
+          </div>
+        )}
+
+        {errorMsg && (
+          <div
+            className="no-print"
+            style={{
+              marginBottom: 16,
+              padding: '11px 14px',
+              borderRadius: 12,
+              background: '#fff1f2',
+              border: '1px solid #fecdd3',
+              color: '#9f1239',
+              fontWeight: 600,
+              fontSize: '0.88rem',
+            }}
+          >
+            {errorMsg}
+          </div>
+        )}
+
+        {activeVenue && (
+          <>
+            {/* Navigation Tabs */}
+            <div className="no-print" style={{ display: 'flex', gap: 8, marginBottom: 18, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`chip ${tab === 'orders' ? 'active' : ''}`}
+                style={tab === 'orders' ? { background: '#18181b' } : {}}
+                onClick={() => setTab('orders')}
+              >
+                <Receipt size={14} />
+                Orders & Today&apos;s Special ({orders.length})
+              </button>
+              <button
+                type="button"
+                className={`chip ${tab === 'menu' ? 'active' : ''}`}
+                style={tab === 'menu' ? { background: '#18181b' } : {}}
+                onClick={() => setTab('menu')}
+              >
+                <UtensilsCrossed size={14} />
+                Dishes, Photos & Toppings ({bundle.menuItems.length})
+              </button>
+              <button
+                type="button"
+                className={`chip ${tab === 'style' ? 'active' : ''}`}
+                style={tab === 'style' ? { background: '#18181b' } : {}}
+                onClick={() => setTab('style')}
+              >
+                <Palette size={14} />
+                Colors, Themes & Layout
+              </button>
+              <button
+                type="button"
+                className={`chip ${tab === 'qr' ? 'active' : ''}`}
+                style={tab === 'qr' ? { background: '#18181b' } : {}}
+                onClick={() => setTab('qr')}
+              >
+                <QrCode size={14} />
+                Menu QR Code
+              </button>
+            </div>
+
+            {/* TAB 1: ORDERS, TODAY'S SPECIAL & DISH ANALYTICS */}
+            {tab === 'orders' && analytics && (
+              <div style={{ display: 'grid', gap: 18 }}>
+                {/* KPI Cards + Today's Special Highlight */}
+                <div className="grid-2" style={{ alignItems: 'stretch' }}>
+                  <div
+                    className="card"
+                    style={{
+                      padding: 18,
+                      borderColor: activeAccent,
+                      background: 'linear-gradient(135deg, #fff 0%, #fffbeb 100%)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 14,
+                    }}
+                  >
+                    {analytics.todaysSpecial ? (
+                      <>
+                        <img
+                          src={analytics.todaysSpecial.image || '/images/bistro-dish.jpg'}
+                          alt={analytics.todaysSpecial.name}
+                          style={{ width: 76, height: 76, borderRadius: 14, objectFit: 'cover', flexShrink: 0 }}
+                        />
+                        <div>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.72rem', fontWeight: 800, color: '#b45309', textTransform: 'uppercase' }}>
+                            <Crown size={14} />
+                            Today&apos;s Special (Most Sold Today)
+                          </div>
+                          <div style={{ fontWeight: 800, fontSize: '1.12rem', marginTop: 3 }}>
+                            {analytics.todaysSpecial.name}
+                          </div>
+                          <div style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', marginTop: 3 }}>
+                            <strong>{analytics.todaysSpecial.soldToday}</strong> sold today •{' '}
+                            <strong style={{ color: '#16a34a' }}>
+                              {formatINR(analytics.todaysSpecial.revenueToday)}
+                            </strong>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ color: 'var(--ink-muted)', fontSize: '0.9rem' }}>
+                        <strong>Today&apos;s Special</strong> will appear automatically once today&apos;s first dish is ordered.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid-3" style={{ gap: 10 }}>
+                    <div className="card" style={{ padding: 16 }}>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--ink-muted)', fontWeight: 700 }}>Orders Today</div>
+                      <div style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: 4 }}>{analytics.todayOrdersCount}</div>
+                    </div>
+                    <div className="card" style={{ padding: 16 }}>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--ink-muted)', fontWeight: 700 }}>Revenue Today</div>
+                      <div style={{ fontSize: '1.45rem', fontWeight: 800, marginTop: 4, color: '#16a34a' }}>
+                        {formatINR(analytics.todayRevenue)}
+                      </div>
+                    </div>
+                    <div className="card" style={{ padding: 16 }}>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--ink-muted)', fontWeight: 700 }}>Cancelled</div>
+                      <div style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: 4, color: '#be123c' }}>
+                        {analytics.cancelledTodayCount}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Orders + Dish Tracking Split */}
+                <div className="grid-2" style={{ alignItems: 'start' }}>
+                  {/* Live Orders List */}
+                  <div className="card" style={{ padding: 18, display: 'grid', gap: 12 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <h2 style={{ margin: 0, fontSize: '1.12rem', display: 'flex', alignItems: 'center', gap: 7 }}>
+                        <ChefHat size={18} />
+                        Live Orders ({orders.length})
+                      </h2>
+                      <span className="badge" style={{ background: '#ecfdf5', color: '#065f46' }}>
+                        Auto-syncing
+                      </span>
+                    </div>
+
+                    {orders.length === 0 ? (
+                      <div style={{ padding: 24, textAlign: 'center', color: 'var(--ink-muted)' }}>
+                        No orders yet.
+                      </div>
+                    ) : (
+                      orders.map((order) => {
+                        const inEditWindow =
+                          order.status !== 'cancelled' &&
+                          Date.now() < new Date(order.editableUntil || 0).getTime();
+                        return (
+                          <div
+                            key={order.id}
+                            style={{
+                              padding: 13,
+                              borderRadius: 14,
+                              border: `1.5px solid ${
+                                order.status === 'cancelled'
+                                  ? '#fecdd3'
+                                  : inEditWindow
+                                    ? '#fed7aa'
+                                    : 'var(--border)'
+                              }`,
+                              background: order.status === 'cancelled' ? '#fff1f2' : '#fff',
+                              display: 'grid',
+                              gap: 8,
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <div>
+                                <span style={{ fontWeight: 800, fontSize: '1rem' }}>
+                                  #{order.orderNumber}
+                                </span>{' '}
+                                <span className="badge" style={{ background: '#18181b', color: '#fff' }}>
+                                  {order.tableLabel}
+                                </span>{' '}
+                                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+                                  {order.customerName}
+                                </span>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                {inEditWindow && (
+                                  <span className="badge" style={{ background: '#fff7ed', color: '#c2410c' }}>
+                                    2m edit active
+                                  </span>
+                                )}
+                                <span className="badge" style={{ textTransform: 'uppercase' }}>
+                                  {order.status}
+                                </span>
+                                <span className="badge">
+                                  {order.paymentMethod === 'qr_at_restro' ? 'QR Pay at Restro' : 'Pay at Counter'}
+                                </span>
+                                <strong style={{ fontSize: '0.95rem' }}>{formatINR(order.total)}</strong>
+                              </div>
+                            </div>
+
+                            <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', display: 'grid', gap: 3 }}>
+                              {order.items.map((line, idx) => (
+                                <div key={idx}>
+                                  <strong style={{ color: 'var(--ink)' }}>
+                                    {line.quantity}× {line.name}
+                                  </strong>
+                                  {line.variantName && <span> ({line.variantName})</span>}
+                                  {line.addons?.length > 0 && (
+                                    <span> + {line.addons.map((a) => a.name).join(', ')}</span>
+                                  )}
+                                  {line.instructions && (
+                                    <span style={{ color: '#c2410c', fontWeight: 600 }}>
+                                      {' '}
+                                      — “{line.instructions}”
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                              {order.orderNote && (
+                                <div style={{ color: '#be123c', fontWeight: 700 }}>
+                                  Order Note: {order.orderNote}
+                                </div>
+                              )}
+                            </div>
+
+                            {order.status !== 'cancelled' && (
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                {['confirmed', 'preparing', 'ready', 'served'].map((st) => (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    className={`btn btn-sm ${order.status === st ? 'btn-dark' : 'btn-outline'}`}
+                                    style={{ textTransform: 'capitalize' }}
+                                    onClick={() => handleOrderStatus(order.id, st)}
+                                  >
+                                    {st}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Dish Performance Tracker */}
+                  <div className="card" style={{ padding: 18, display: 'grid', gap: 10 }}>
+                    <h2 style={{ margin: 0, fontSize: '1.12rem', display: 'flex', alignItems: 'center', gap: 7 }}>
+                      <BarChart3 size={18} />
+                      Dish Sales Tracker
+                    </h2>
+                    {analytics.dishStats.map((d, idx) => (
+                      <div
+                        key={d.menuItemId}
+                        style={{
+                          padding: 11,
+                          borderRadius: 12,
+                          border: '1px solid var(--border)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <img
+                            src={d.image || '/images/bistro-dish.jpg'}
+                            alt={d.name}
+                            style={{ width: 42, height: 42, borderRadius: 9, objectFit: 'cover' }}
+                          />
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+                              {idx === 0 && d.soldToday > 0 ? '👑 ' : ''}
+                              {d.name}
+                            </div>
+                            <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+                              {d.category} • {formatINR(d.price)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>
+                            {d.soldToday} today
+                          </div>
+                          <div style={{ fontSize: '0.75rem', color: '#16a34a', fontWeight: 700 }}>
+                            {formatINR(d.revenueToday)}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: DISHES, PHOTO UPLOAD, VARIANTS & TOPPINGS */}
+            {tab === 'menu' && (
+              <div className="grid-2" style={{ alignItems: 'start' }}>
+                <form className="card" style={{ padding: 20, display: 'grid', gap: 12 }} onSubmit={handleAddDish}>
+                  <h2 style={{ margin: 0, fontSize: '1.12rem' }}>Add Dish & Photo</h2>
+
+                  <div>
+                    <label className="label">Dish Name</label>
+                    <input
+                      className="input"
+                      required
+                      value={newItem.name}
+                      onChange={(e) => setNewItem({ ...newItem, name: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="grid-2">
+                    <div>
+                      <label className="label">Category</label>
+                      <input
+                        className="input"
+                        required
+                        value={newItem.category}
+                        onChange={(e) => setNewItem({ ...newItem, category: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Base Price (₹ INR)</label>
+                      <input
+                        className="input"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={newItem.price}
+                        onChange={(e) => setNewItem({ ...newItem, price: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <PhotoUploaderField
+                    label="Dish Photo (Upload from Device or Paste URL)"
+                    value={newItem.image}
+                    onChange={(url) => setNewItem({ ...newItem, image: url })}
+                    uploading={uploadingPhoto}
+                    onUploadFile={(file) =>
+                      handleUploadImage(file, (url) => setNewItem((p) => ({ ...p, image: url })))
+                    }
+                  />
+
+                  <div>
+                    <label className="label">Description</label>
+                    <textarea
+                      className="textarea"
+                      rows={2}
+                      value={newItem.description}
+                      onChange={(e) => setNewItem({ ...newItem, description: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="grid-2">
+                    <div>
+                      <label className="label">Prep Time (mins)</label>
+                      <input
+                        className="input"
+                        type="number"
+                        min="1"
+                        max="120"
+                        value={newItem.prepMinutes}
+                        onChange={(e) => setNewItem({ ...newItem, prepMinutes: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Size Variants (Name:₹Extra)</label>
+                      <input
+                        className="input"
+                        placeholder="Regular:0, Large:80"
+                        value={newItem.variantsText}
+                        onChange={(e) => setNewItem({ ...newItem, variantsText: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="label">Extra Toppings / Add-ons (Name:₹Price)</label>
+                    <input
+                      className="input"
+                      placeholder="Extra Cheese:60, Truffle Oil:80"
+                      value={newItem.addonsText}
+                      onChange={(e) => setNewItem({ ...newItem, addonsText: e.target.value })}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`chip ${newItem.isVeg ? 'active' : ''}`}
+                      style={newItem.isVeg ? { background: '#16a34a' } : {}}
+                      onClick={() => setNewItem({ ...newItem, isVeg: !newItem.isVeg })}
+                    >
+                      {newItem.isVeg ? 'Pure Veg' : 'Non-Veg'}
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip ${newItem.popular ? 'active' : ''}`}
+                      style={newItem.popular ? { background: '#d97706' } : {}}
+                      onClick={() => setNewItem({ ...newItem, popular: !newItem.popular })}
+                    >
+                      <Sparkles size={12} /> Bestseller
+                    </button>
+                    {DIETARY_OPTIONS.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        className={`chip ${newItem.dietary.includes(d.id) ? 'active' : ''}`}
+                        onClick={() => toggleDietary(d.id, setNewItem)}
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button type="submit" className="btn btn-dark">
+                    <Plus size={16} />
+                    Add Dish
+                  </button>
+                </form>
+
+                <div className="card" style={{ padding: 18, display: 'grid', gap: 10 }}>
+                  <h2 style={{ margin: '0 0 4px', fontSize: '1.12rem' }}>
+                    Current Menu ({bundle.menuItems.length})
+                  </h2>
+
+                  {bundle.menuItems.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        padding: 12,
+                        borderRadius: 14,
+                        border: '1px solid var(--border)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 180 }}>
+                        <img
+                          src={item.image || '/images/bistro-dish.jpg'}
+                          alt={item.name}
+                          style={{ width: 52, height: 52, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }}
+                        />
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>
+                            {item.name} • {formatINR(item.price)}
+                          </div>
+                          <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+                            {item.category} • {(item.addons || []).length} toppings • {(item.variants || []).length} sizes
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() =>
+                            setEditingItem({
+                              ...item,
+                              dietary: item.dietary || [],
+                              variantsText: formatVariantsText(item.variants),
+                              addonsText: formatAddonsText(item.addons),
+                            })
+                          }
+                        >
+                          <Pencil size={13} />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${item.available ? 'btn-outline' : 'btn-danger-soft'}`}
+                          onClick={() => handleToggleAvailable(item)}
+                        >
+                          {item.available ? 'In Stock' : 'Sold Out'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => handleDeleteDish(item.id)}
+                          aria-label={`Delete ${item.name}`}
+                        >
+                          <Trash2 size={15} color="#be123c" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: COLORS, THEMES, COVER PHOTO & LAYOUT STYLE */}
+            {tab === 'style' && venueForm && (
+              <form className="card" style={{ padding: 22, display: 'grid', gap: 18, maxWidth: 920 }} onSubmit={handleSaveStyleAndVenue}>
+                <h2 style={{ margin: 0, fontSize: '1.18rem' }}>
+                  Theme, Layout Style & Restaurant Branding
+                </h2>
+
+                <div className="grid-2">
+                  <div>
+                    <label className="label">Restaurant / Café Name</label>
+                    <input
+                      className="input"
+                      required
+                      value={venueForm.name}
+                      onChange={(e) => setVenueForm({ ...venueForm, name: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="label">Emoji / Icon</label>
+                    <input
+                      className="input"
+                      value={venueForm.emoji}
+                      onChange={(e) => setVenueForm({ ...venueForm, emoji: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <PhotoUploaderField
+                  label="Restaurant Cover Banner Photo"
+                  value={venueForm.coverImage}
+                  onChange={(url) => setVenueForm({ ...venueForm, coverImage: url })}
+                  uploading={uploadingPhoto}
+                  onUploadFile={(file) =>
+                    handleUploadImage(file, (url) =>
+                      setVenueForm((p) => ({ ...p, coverImage: url }))
+                    )
+                  }
+                />
+
+                <div className="grid-2">
+                  <div>
+                    <label className="label">Tagline</label>
+                    <input
+                      className="input"
+                      value={venueForm.tagline}
+                      onChange={(e) => setVenueForm({ ...venueForm, tagline: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="label">Address</label>
+                    <input
+                      className="input"
+                      value={venueForm.address}
+                      onChange={(e) => setVenueForm({ ...venueForm, address: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                    <label className="label" style={{ margin: 0 }}>1. Color Palette Preset</label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', fontWeight: 700 }}>
+                      Accent Color:
+                      <input
+                        type="color"
+                        value={venueForm.accentColor}
+                        onChange={(e) => setVenueForm({ ...venueForm, accentColor: e.target.value })}
+                        style={{ width: 34, height: 28, borderRadius: 8, border: '1px solid var(--border)', padding: 2 }}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid-3" style={{ gap: 10 }}>
+                    {VENUE_THEMES.map((t) => {
+                      const selected = venueForm.themeId === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() =>
+                            setVenueForm({ ...venueForm, themeId: t.id, accentColor: t.accent })
+                          }
+                          style={{
+                            textAlign: 'left',
+                            padding: 12,
+                            borderRadius: 14,
+                            background: t.bg,
+                            color: t.ink,
+                            border: `2px solid ${selected ? t.accent : t.border}`,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <span style={{ width: 15, height: 15, borderRadius: 99, background: t.accent }} />
+                              <span style={{ width: 15, height: 15, borderRadius: 99, background: t.surface, border: '1px solid rgba(0,0,0,0.15)' }} />
+                              <span style={{ width: 15, height: 15, borderRadius: 99, background: t.ink }} />
+                            </div>
+                            <span style={{ fontSize: '0.68rem', fontWeight: 700, opacity: 0.8 }}>{t.badge}</span>
+                          </div>
+                          <div style={{ fontWeight: 800, fontSize: '0.85rem' }}>{t.name}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="label">2. Menu Layout Style</label>
+                  <div className="grid-3" style={{ gap: 10 }}>
+                    {LAYOUT_STYLES.map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => setVenueForm({ ...venueForm, layoutStyle: l.id })}
+                        style={{
+                          textAlign: 'left',
+                          padding: 12,
+                          borderRadius: 14,
+                          background: venueForm.layoutStyle === l.id ? '#18181b' : '#fff',
+                          color: venueForm.layoutStyle === l.id ? '#fff' : '#18181b',
+                          border: '1.5px solid var(--border)',
+                        }}
+                      >
+                        <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>{l.name}</div>
+                        <div style={{ fontSize: '0.75rem', opacity: 0.78, marginTop: 3 }}>{l.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid-2">
+                  <div>
+                    <label className="label">3. Typography Mood</label>
+                    <select
+                      className="select"
+                      value={venueForm.fontStyle}
+                      onChange={(e) => setVenueForm({ ...venueForm, fontStyle: e.target.value })}
+                    >
+                      {FONT_STYLES.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label">4. Card & Button Corners</label>
+                    <select
+                      className="select"
+                      value={venueForm.radiusStyle}
+                      onChange={(e) => setVenueForm({ ...venueForm, radiusStyle: e.target.value })}
+                    >
+                      {RADIUS_STYLES.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="label">Tables / Pickup Stations (comma-separated)</label>
+                  <input
+                    className="input"
+                    value={venueForm.tablesText}
+                    onChange={(e) => setVenueForm({ ...venueForm, tablesText: e.target.value })}
+                  />
+                </div>
+
+                {!isOwnerMode && (
+                  <div>
+                    <label className="label">Owner Panel Passcode</label>
+                    <input
+                      className="input"
+                      value={venueForm.ownerPasscode}
+                      onChange={(e) => setVenueForm({ ...venueForm, ownerPasscode: e.target.value })}
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <button type="submit" className="btn btn-dark">
+                    <Save size={16} />
+                    Save Style & Details
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* TAB 4: MENU QR CODE */}
+            {tab === 'qr' && (
+              <div style={{ display: 'grid', gap: 16, maxWidth: 420 }}>
+                <div className="card no-print" style={{ padding: 16, display: 'grid', gap: 10 }}>
+                  <label className="label" style={{ margin: 0 }}>Select Table for QR</label>
+                  <select
+                    className="select"
+                    value={qrTable}
+                    onChange={(e) => setQrTable(e.target.value)}
+                  >
+                    <option value="">General Menu QR</option>
+                    {(activeVenue.tables || []).map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn btn-dark btn-sm" onClick={() => window.print()}>
+                    <Printer size={14} />
+                    Print QR Card
+                  </button>
+                </div>
+
+                <QrCodeBox
+                  url={menuUrl}
+                  title={`${activeVenue.emoji} ${activeVenue.name}`}
+                  subtitle={qrTable ? `Scan for Menu • ${qrTable}` : 'Scan to View Mobile Menu'}
+                  accentColor={activeAccent}
+                  size={220}
+                />
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* EDIT DISH MODAL */}
+      {editingItem && (
+        <div className="sheet-backdrop" style={{ alignItems: 'center', padding: 16 }} onClick={() => setEditingItem(null)}>
+          <div className="card" style={{ width: '100%', maxWidth: 540, maxHeight: '88dvh', overflowY: 'auto', padding: 22 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <h2 style={{ margin: 0, fontSize: '1.15rem' }}>Edit Dish, Photo & INR Price</h2>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingItem(null)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedDish} style={{ display: 'grid', gap: 12 }}>
+              <div>
+                <label className="label">Dish Name</label>
+                <input
+                  className="input"
+                  required
+                  value={editingItem.name}
+                  onChange={(e) => setEditingItem({ ...editingItem, name: e.target.value })}
+                />
+              </div>
+
+              <div className="grid-2">
+                <div>
+                  <label className="label">Category</label>
+                  <input
+                    className="input"
+                    required
+                    value={editingItem.category}
+                    onChange={(e) => setEditingItem({ ...editingItem, category: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="label">Base Price (₹ INR)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={editingItem.price}
+                    onChange={(e) => setEditingItem({ ...editingItem, price: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <PhotoUploaderField
+                label="Dish Photo"
+                value={editingItem.image}
+                onChange={(url) => setEditingItem({ ...editingItem, image: url })}
+                uploading={uploadingPhoto}
+                onUploadFile={(file) =>
+                  handleUploadImage(file, (url) =>
+                    setEditingItem((p) => (p ? { ...p, image: url } : p))
+                  )
+                }
+              />
+
+              <div>
+                <label className="label">Description</label>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  value={editingItem.description || ''}
+                  onChange={(e) => setEditingItem({ ...editingItem, description: e.target.value })}
+                />
+              </div>
+
+              <div className="grid-2">
+                <div>
+                  <label className="label">Prep Time (mins)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min="1"
+                    max="120"
+                    value={editingItem.prepMinutes}
+                    onChange={(e) => setEditingItem({ ...editingItem, prepMinutes: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="label">Size Variants (Name:₹Extra)</label>
+                  <input
+                    className="input"
+                    value={editingItem.variantsText || ''}
+                    onChange={(e) => setEditingItem({ ...editingItem, variantsText: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="label">Extra Toppings / Add-ons (Name:₹Price)</label>
+                <input
+                  className="input"
+                  value={editingItem.addonsText || ''}
+                  onChange={(e) => setEditingItem({ ...editingItem, addonsText: e.target.value })}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`chip ${editingItem.isVeg ? 'active' : ''}`}
+                  style={editingItem.isVeg ? { background: '#16a34a' } : {}}
+                  onClick={() => setEditingItem({ ...editingItem, isVeg: !editingItem.isVeg })}
+                >
+                  {editingItem.isVeg ? 'Pure Veg' : 'Non-Veg'}
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${editingItem.popular ? 'active' : ''}`}
+                  style={editingItem.popular ? { background: '#d97706' } : {}}
+                  onClick={() => setEditingItem({ ...editingItem, popular: !editingItem.popular })}
+                >
+                  Bestseller
+                </button>
+                {DIETARY_OPTIONS.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className={`chip ${(editingItem.dietary || []).includes(d.id) ? 'active' : ''}`}
+                    onClick={() => toggleDietary(d.id, setEditingItem)}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button type="button" className="btn btn-outline" onClick={() => setEditingItem(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-dark">
+                  <Save size={15} />
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CREATE RESTAURANT MODAL */}
+      {creatingVenue && (
+        <div className="sheet-backdrop" style={{ alignItems: 'center', padding: 16 }} onClick={() => setCreatingVenue(false)}>
+          <div className="card" style={{ width: '100%', maxWidth: 520, maxHeight: '88dvh', overflowY: 'auto', padding: 22 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+              <Store size={20} />
+              <h2 style={{ margin: 0, fontSize: '1.18rem' }}>New Restaurant Menu</h2>
+            </div>
+
+            <form onSubmit={handleCreateVenue} style={{ display: 'grid', gap: 12 }}>
+              <div className="grid-2">
+                <div>
+                  <label className="label">Name</label>
+                  <input
+                    className="input"
+                    required
+                    value={newVenue.name}
+                    onChange={(e) => setNewVenue({ ...newVenue, name: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="label">Emoji</label>
+                  <input
+                    className="input"
+                    value={newVenue.emoji}
+                    onChange={(e) => setNewVenue({ ...newVenue, emoji: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="label">Tagline</label>
+                <input
+                  className="input"
+                  value={newVenue.tagline}
+                  onChange={(e) => setNewVenue({ ...newVenue, tagline: e.target.value })}
+                />
+              </div>
+
+              <div className="grid-2">
+                <div>
+                  <label className="label">Color Theme</label>
+                  <select
+                    className="select"
+                    value={newVenue.themeId}
+                    onChange={(e) => {
+                      const t = VENUE_THEMES.find((x) => x.id === e.target.value);
+                      setNewVenue({
+                        ...newVenue,
+                        themeId: e.target.value,
+                        accentColor: t?.accent || newVenue.accentColor,
+                      });
+                    }}
+                  >
+                    {VENUE_THEMES.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label">Layout Style</label>
+                  <select
+                    className="select"
+                    value={newVenue.layoutStyle}
+                    onChange={(e) => setNewVenue({ ...newVenue, layoutStyle: e.target.value })}
+                  >
+                    {LAYOUT_STYLES.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="label">Tables (comma-separated)</label>
+                <input
+                  className="input"
+                  value={newVenue.tablesText}
+                  onChange={(e) => setNewVenue({ ...newVenue, tablesText: e.target.value })}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button type="button" className="btn btn-outline" onClick={() => setCreatingVenue(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-dark">
+                  Create Restaurant Menu
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

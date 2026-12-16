@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: roast-and-crumb
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: node server/index.js --prod --venue=roast-and-crumb
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ADMIN_PASSCODE
+        sync: false
+    disk:
+      name: roast-data
+      mountPath: /opt/render/project/src/server/data
+      sizeGB: 1
+
+  - type: web
+    name: saffron-and-stone
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: node server/index.js --prod --venue=saffron-and-stone
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ADMIN_PASSCODE
+        sync: false
+    disk:
+      name: saffron-data
+      mountPath: /opt/render/project/src/server/data
+      sizeGB: 1
+
+  - type: web
+    name: nocturne-rooftop
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: node server/index.js --prod --venue=nocturne-rooftop
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ADMIN_PASSCODE
+        sync: false
+    disk:
+      name: nocturne-data
+      mountPath: /opt/render/project/src/server/data
+      sizeGB: 1
