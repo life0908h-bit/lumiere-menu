@@ -38,7 +38,7 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
   }
 
   app.use(cors());
-  app.use(express.json({ limit: '6mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   function requireMasterAdmin(req, res, next) {
     const token = String(req.headers['x-admin-token'] || '');
@@ -56,21 +56,37 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
     return res.status(401).json({ error: 'Restaurant owner authentication required' });
   }
 
+  const uploadsDir = path.join(path.dirname(resolvedDbPath), 'uploads');
+  fs.mkdirSync(uploadsDir, { recursive: true });
+  app.use('/uploads', express.static(uploadsDir));
+
   function handleImageUpload(dataUrl) {
-    const raw = String(dataUrl || '');
-    const match = raw.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/);
+    const raw = String(dataUrl || '').trim();
+    const match = raw.match(/^data:image\/([a-zA-Z0-9.+-]+)(?:;[^;,]+)*;base64,([A-Za-z0-9+/=\s]+)$/);
     if (!match) {
-      throw new Error('Please upload a valid PNG, JPG, or WebP image');
+      throw new Error('Could not read this image format. Please choose a JPG, PNG, WebP, GIF, or AVIF image.');
     }
-    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
-    const buf = Buffer.from(match[2], 'base64');
-    if (buf.length > 4 * 1024 * 1024) {
-      throw new Error('Image must be smaller than 4 MB');
+    const subtype = match[1].toLowerCase();
+    const extMap = {
+      jpeg: 'jpg',
+      jpg: 'jpg',
+      png: 'png',
+      webp: 'webp',
+      gif: 'gif',
+      avif: 'avif',
+      bmp: 'bmp',
+      'svg+xml': 'svg',
+    };
+    const ext = extMap[subtype] || 'jpg';
+    const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+    if (buf.length === 0) {
+      throw new Error('Uploaded image file is empty');
     }
-    const uploadDir = path.join(ROOT_DIR, 'public', 'uploads');
-    fs.mkdirSync(uploadDir, { recursive: true });
+    if (buf.length > 10 * 1024 * 1024) {
+      throw new Error('Image must be smaller than 10 MB');
+    }
     const filename = `dish-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-    fs.writeFileSync(path.join(uploadDir, filename), buf);
+    fs.writeFileSync(path.join(uploadsDir, filename), buf);
     return `/uploads/${filename}`;
   }
 

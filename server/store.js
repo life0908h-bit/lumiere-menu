@@ -181,11 +181,21 @@ export class Store {
     );
 
     const topToday = dishStats.find((d) => d.soldToday > 0) || null;
+    const manualDish = venue.todaysSpecialItemId
+      ? dishStats.find((d) => d.menuItemId === venue.todaysSpecialItemId) || null
+      : null;
+    const todaysSpecial = manualDish
+      ? { ...manualDish, isManual: true }
+      : topToday
+        ? { ...topToday, isManual: false }
+        : null;
+
     const todayRevenue =
       Math.round(todayOrders.reduce((s, o) => s + (Number(o.total) || 0), 0) * 100) / 100;
 
     return {
-      todaysSpecial: topToday,
+      todaysSpecial,
+      todaysSpecialItemId: venue.todaysSpecialItemId || '',
       todayOrdersCount: todayOrders.length,
       todayRevenue,
       totalOrdersCount: allOrders.length,
@@ -279,6 +289,7 @@ export class Store {
       radiusStyle: VALID_RADIUS_STYLES.includes(payload?.radiusStyle)
         ? payload.radiusStyle
         : 'soft',
+      todaysSpecialItemId: String(payload?.todaysSpecialItemId || '').trim(),
       tables: tables.length ? tables : ['Counter'],
       ownerPasscode,
       nextOrderNumber: 101,
@@ -323,6 +334,18 @@ export class Store {
     }
     if (patch.radiusStyle !== undefined && VALID_RADIUS_STYLES.includes(patch.radiusStyle)) {
       venue.radiusStyle = patch.radiusStyle;
+    }
+    if (patch.todaysSpecialItemId !== undefined) {
+      const nextSpecialId = String(patch.todaysSpecialItemId || '').trim();
+      if (!nextSpecialId) {
+        venue.todaysSpecialItemId = '';
+      } else {
+        const exists = this.db.menuItems.some(
+          (m) => m.id === nextSpecialId && m.venueId === venue.id
+        );
+        if (!exists) throw new Error('Selected Today\'s Special dish not found');
+        venue.todaysSpecialItemId = nextSpecialId;
+      }
     }
     if (patch.ownerPasscode !== undefined) {
       const code = String(patch.ownerPasscode).trim();
@@ -371,7 +394,7 @@ export class Store {
       category: String(payload?.category || 'Chef Specials').trim() || 'Chef Specials',
       price: Math.round(price * 100) / 100,
       description: String(payload?.description || '').trim(),
-      image: String(payload?.image || '/images/bistro-dish.jpg').trim(),
+      image: String(payload?.image || '').trim(),
       dietary,
       isVeg,
       prepMinutes: Math.max(1, Math.min(120, Number(payload?.prepMinutes) || 10)),
@@ -427,6 +450,9 @@ export class Store {
     const idx = this.db.menuItems.findIndex((m) => m.id === itemId && m.venueId === venue.id);
     if (idx === -1) return false;
     this.db.menuItems.splice(idx, 1);
+    if (venue.todaysSpecialItemId === itemId) {
+      venue.todaysSpecialItemId = '';
+    }
     this.#save();
     return true;
   }

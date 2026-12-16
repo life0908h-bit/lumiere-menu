@@ -23,11 +23,39 @@ import {
   Store,
   Timer,
   Trash2,
+  UtensilsCrossed,
   X,
   XCircle,
 } from 'lucide-react';
 import { api, subscribeVenueEvents } from '../api';
 import { formatINR, getThemeCssVars } from '../themes';
+
+function DishImage({ src, alt, style }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return (
+      <div
+        style={{
+          ...style,
+          display: 'grid',
+          placeItems: 'center',
+          background: 'linear-gradient(135deg, var(--surface-muted) 0%, var(--accent-soft) 100%)',
+          color: 'var(--venue-accent)',
+        }}
+      >
+        <UtensilsCrossed size={24} />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={alt}
+      style={style}
+      onError={() => setFailed(true)}
+    />
+  );
+}
 
 function isItemVeg(item) {
   if (item.isVeg !== undefined) return Boolean(item.isVeg);
@@ -68,6 +96,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
   // Cart & Customizer
   const [cart, setCart] = useState([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [reopenCartOnCustomClose, setReopenCartOnCustomClose] = useState(false);
   const [customizingItem, setCustomizingItem] = useState(null);
   const [editingLineKey, setEditingLineKey] = useState(null);
   const [selectedVariantId, setSelectedVariantId] = useState('');
@@ -85,6 +114,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
   const [confirmedOrder, setConfirmedOrder] = useState(null);
   const [editingOrderId, setEditingOrderId] = useState(null);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [cancelError, setCancelError] = useState('');
   const [nowMs, setNowMs] = useState(Date.now());
 
   const sectionRefs = useRef({});
@@ -131,7 +161,13 @@ export function MobileMenu({ slug, tableParam, onBack }) {
           .then(({ order }) => {
             if (active && order) setConfirmedOrder(order);
           })
-          .catch(() => {});
+          .catch(() => {
+            try {
+              localStorage.removeItem(`lumiere_active_order_${slug}`);
+            } catch {
+              // ignore
+            }
+          });
       }
     } catch {
       // ignore
@@ -143,15 +179,18 @@ export function MobileMenu({ slug, tableParam, onBack }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, tableParam]);
 
-  // Real-time SSE updates for menu edits, stock & Today's Special
+  // Real-time SSE updates for menu edits, stock, order status & Today's Special
   useEffect(() => {
     const unsub = subscribeVenueEvents(slug, {
       onMenuChanged: () => {
         refreshMenuBundle().catch(() => {});
       },
-      onOrdersChanged: ({ analytics }) => {
+      onOrdersChanged: ({ order, analytics }) => {
         if (analytics?.todaysSpecial !== undefined) {
           setTodaysSpecial(analytics.todaysSpecial);
+        }
+        if (order) {
+          setConfirmedOrder((prev) => (prev && prev.id === order.id ? order : prev));
         }
       },
     });
@@ -213,8 +252,14 @@ export function MobileMenu({ slug, tableParam, onBack }) {
       .reduce((sum, c) => sum + c.quantity, 0);
   }
 
-  function openCustomizer(item, existingLine = null) {
+  function openCustomizer(item, existingLine = null, fromCart = false) {
     if (!item.available) return;
+    if (fromCart) {
+      setCartOpen(false);
+      setReopenCartOnCustomClose(true);
+    } else {
+      setReopenCartOnCustomClose(false);
+    }
     setCustomizingItem(item);
     if (existingLine) {
       setEditingLineKey(existingLine.lineKey);
@@ -350,6 +395,19 @@ export function MobileMenu({ slug, tableParam, onBack }) {
 
     setCustomizingItem(null);
     setEditingLineKey(null);
+    if (reopenCartOnCustomClose) {
+      setReopenCartOnCustomClose(false);
+      setCartOpen(true);
+    }
+  }
+
+  function closeCustomizer() {
+    setCustomizingItem(null);
+    setEditingLineKey(null);
+    if (reopenCartOnCustomClose) {
+      setReopenCartOnCustomClose(false);
+      setCartOpen(true);
+    }
   }
 
   function startEditingActiveOrder() {
@@ -436,6 +494,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
   async function handleCancelActiveOrder() {
     if (!confirmedOrder) return;
     setSubmitting(true);
+    setCancelError('');
     try {
       const { order } = await api.cancelOrder(slug, confirmedOrder.id);
       setConfirmedOrder(order);
@@ -445,7 +504,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
         setCart([]);
       }
     } catch (err) {
-      setSubmitError(err.message);
+      setCancelError(err.message);
     } finally {
       setSubmitting(false);
     }
@@ -799,6 +858,22 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                       </div>
                     </div>
                   </div>
+                  <span
+                    className="badge"
+                    style={{
+                      textTransform: 'capitalize',
+                      background:
+                        confirmedOrder.status === 'cancelled'
+                          ? '#fee2e2'
+                          : 'var(--surface-muted)',
+                      color:
+                        confirmedOrder.status === 'cancelled'
+                          ? '#be123c'
+                          : 'var(--ink)',
+                    }}
+                  >
+                    {confirmedOrder.status}
+                  </span>
                 </div>
 
                 {/* 2-Minute Edit/Cancel Window */}
@@ -857,7 +932,10 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                             type="button"
                             className="btn btn-danger-soft btn-sm"
                             style={{ flex: 1 }}
-                            onClick={() => setConfirmCancelOpen(true)}
+                            onClick={() => {
+                              setCancelError('');
+                              setConfirmCancelOpen(true);
+                            }}
                           >
                             <XCircle size={13} />
                             Cancel Order
@@ -916,8 +994,8 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                 boxShadow: 'var(--shadow-sm)',
               }}
             >
-              <img
-                src={specialDish.image || '/images/bistro-dish.jpg'}
+              <DishImage
+                src={specialDish.image}
                 alt={specialDish.name}
                 style={{
                   width: 68,
@@ -979,7 +1057,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                 ref={(el) => {
                   sectionRefs.current[catName] = el;
                 }}
-                style={{ scrollMarginTop: 158 }}
+                style={{ scrollMarginTop: 185 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                   <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800 }}>
@@ -1008,7 +1086,11 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                           style={{ opacity: item.available ? 1 : 0.56 }}
                         >
                           <div className="grid-dish-photo">
-                            <img src={item.image || '/images/bistro-dish.jpg'} alt={item.name} />
+                            <DishImage
+                              src={item.image}
+                              alt={item.name}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                            />
                             <span
                               className={veg ? 'veg-indicator' : 'nonveg-indicator'}
                               style={{ position: 'absolute', top: 8, left: 8 }}
@@ -1163,7 +1245,11 @@ export function MobileMenu({ slug, tableParam, onBack }) {
 
                           <div className="z-dish-thumb">
                             <div className="z-dish-photo">
-                              <img src={item.image || '/images/bistro-dish.jpg'} alt={item.name} />
+                              <DishImage
+                                src={item.image}
+                                alt={item.name}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                              />
                             </div>
 
                             <div className="z-add-btn-wrap">
@@ -1302,7 +1388,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setCustomizingItem(null)}
+              onClick={closeCustomizer}
             >
               <motion.div
                 className="sheet-panel"
@@ -1336,7 +1422,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                       Base price {formatINR(customizingItem.price)}
                     </div>
                   </div>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCustomizingItem(null)}>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={closeCustomizer}>
                     <X size={19} />
                   </button>
                 </div>
@@ -1609,7 +1695,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                                   type="button"
                                   className="btn btn-ghost btn-sm"
                                   style={{ padding: '2px 0', fontSize: '0.75rem', marginTop: 4 }}
-                                  onClick={() => openCustomizer(sourceItem, line)}
+                                  onClick={() => openCustomizer(sourceItem, line, true)}
                                 >
                                   Edit customisation
                                 </button>
@@ -1797,9 +1883,14 @@ export function MobileMenu({ slug, tableParam, onBack }) {
               >
                 <div className="sheet-handle" />
                 <h3 style={{ margin: '0 0 8px', fontSize: '1.15rem' }}>Cancel Order #{confirmedOrder?.orderNumber}?</h3>
-                <p style={{ margin: '0 0 18px', fontSize: '0.88rem', color: 'var(--ink-muted)' }}>
+                <p style={{ margin: '0 0 14px', fontSize: '0.88rem', color: 'var(--ink-muted)' }}>
                   You still have {formatCountdown(editRemainingMs)} left in your 2-minute window. You can also edit your products instead.
                 </p>
+                {cancelError && (
+                  <div style={{ color: '#be123c', fontSize: '0.85rem', fontWeight: 600, marginBottom: 12 }}>
+                    {cancelError}
+                  </div>
+                )}
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button
                     type="button"

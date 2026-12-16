@@ -72,7 +72,7 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     );
     assert.equal(crossVenueRes.status, 401);
 
-    // 3. Owner uploads a dish photo (1x1 transparent PNG)
+    // 3. Owner uploads a dish photo (PNG + JPEG with charset param) and verifies HTTP 200 serving
     const samplePng =
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     const uploadRes = await fetch(`${srv.baseUrl}/api/admin/venues/${venue.slug}/upload`, {
@@ -86,7 +86,22 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     assert.equal(uploadRes.status, 201);
     const { url: photoUrl } = await uploadRes.json();
     assert.match(photoUrl, /^\/uploads\/dish-.*\.png$/);
-    uploadedFilePath = path.resolve('public', photoUrl.replace(/^\//, ''));
+    const imgFetch = await fetch(`${srv.baseUrl}${photoUrl}`);
+    assert.equal(imgFetch.status, 200);
+
+    const uploadJpgRes = await fetch(`${srv.baseUrl}/api/admin/venues/${venue.slug}/upload`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ownerToken,
+      },
+      body: JSON.stringify({
+        dataUrl: 'data:image/jpeg;charset=utf-8;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
+      }),
+    });
+    assert.equal(uploadJpgRes.status, 201);
+    const { url: jpgUrl } = await uploadJpgRes.json();
+    assert.match(jpgUrl, /^\/uploads\/dish-.*\.jpg$/);
 
     // 4. Owner adds two dishes using uploaded photo
     const addDish1 = await fetch(`${srv.baseUrl}/api/admin/venues/${venue.slug}/menu`, {
@@ -193,6 +208,21 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     assert.equal(dash.analytics.todaysSpecial.name, 'Saffron Kulhad Chai');
     assert.equal(dash.analytics.todaysSpecial.soldToday, 3);
     assert.equal(dash.analytics.todayRevenue, 410);
+
+    // 8b. Owner manually picks dish1 ("Masala Bun Maska") as Today's Special
+    const setSpecialRes = await fetch(`${srv.baseUrl}/api/admin/venues/${venue.slug}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ownerToken,
+      },
+      body: JSON.stringify({ todaysSpecialItemId: dish1.id }),
+    });
+    assert.equal(setSpecialRes.status, 200);
+    const pubMenuRes = await fetch(`${srv.baseUrl}/api/menus/${venue.slug}`);
+    const pubMenu = await pubMenuRes.json();
+    assert.equal(pubMenu.todaysSpecial.name, 'Masala Bun Maska');
+    assert.equal(pubMenu.todaysSpecial.isManual, true);
 
     // 9. Customer cancels order within 2-minute window
     const cancelRes = await fetch(

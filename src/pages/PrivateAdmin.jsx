@@ -27,7 +27,6 @@ import { api, subscribeVenueEvents } from '../api';
 import { QrCodeBox } from '../components/QrCodeBox';
 import {
   FONT_STYLES,
-  LAYOUT_STYLES,
   RADIUS_STYLES,
   VENUE_THEMES,
   formatINR,
@@ -35,7 +34,6 @@ import {
 } from '../themes';
 
 const DIETARY_OPTIONS = [
-  { id: 'veg', label: 'Veg' },
   { id: 'vegan', label: 'Vegan' },
   { id: 'gf', label: 'Gluten-Free' },
   { id: 'spicy', label: 'Spicy' },
@@ -84,7 +82,39 @@ function readFileAsDataUrl(file) {
   });
 }
 
-function PhotoUploaderField({ label, value, onChange, onUploadFile, uploading }) {
+async function prepareImageForUpload(file) {
+  const rawDataUrl = await readFileAsDataUrl(file);
+  if (!rawDataUrl.startsWith('data:image/')) {
+    throw new Error('Selected file is not an image. Please pick a photo file.');
+  }
+  // Compress large camera photos in browser via canvas (skip GIF/SVG to preserve animation/vector)
+  if (/^data:image\/(gif|svg\+xml)/i.test(rawDataUrl)) {
+    return rawDataUrl;
+  }
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode image'));
+      el.src = rawDataUrl;
+    });
+    const maxDim = 1000;
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return rawDataUrl;
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } catch {
+    return rawDataUrl;
+  }
+}
+
+function PhotoUploaderField({ label, value, onChange, onUploadFile, uploading, uploadError }) {
   return (
     <div style={{ display: 'grid', gap: 8 }}>
       <label className="label" style={{ margin: 0 }}>{label}</label>
@@ -129,7 +159,7 @@ function PhotoUploaderField({ label, value, onChange, onUploadFile, uploading })
               {uploading ? 'Uploading...' : 'Upload Photo'}
               <input
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
+                accept="image/*"
                 style={{ display: 'none' }}
                 disabled={uploading}
                 onChange={async (e) => {
@@ -157,6 +187,11 @@ function PhotoUploaderField({ label, value, onChange, onUploadFile, uploading })
             value={value || ''}
             onChange={(e) => onChange(e.target.value)}
           />
+          {uploadError && (
+            <div style={{ color: '#be123c', fontSize: '0.78rem', fontWeight: 600 }}>
+              {uploadError}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -187,6 +222,8 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [copiedId, setCopiedId] = useState('');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [modalError, setModalError] = useState('');
 
   const [venueForm, setVenueForm] = useState(null);
   const [creatingVenue, setCreatingVenue] = useState(false);
@@ -213,7 +250,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
     image: '',
     prepMinutes: 10,
     isVeg: true,
-    dietary: ['veg'],
+    dietary: [],
     popular: false,
     variantsText: '',
     addonsText: '',
@@ -235,28 +272,29 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
     setSelectedSlug(target);
   }
 
-  function refreshDashboard(activeToken = token, slug = selectedSlug) {
+  function refreshDashboard(activeToken = token, slug = selectedSlug, { syncForm = false } = {}) {
     if (!activeToken || !slug) return Promise.resolve();
     return api.getVenueDashboard(activeToken, slug).then((data) => {
       setBundle(data);
-      const v = data.venue;
-      setVenueForm({
-        name: v.name,
-        type: v.type,
-        emoji: v.emoji,
-        tagline: v.tagline,
-        address: v.address || '',
-        coverImage: v.coverImage || '/images/bistro-dish.jpg',
-        rating: v.rating || 4.8,
-        prepEstimate: v.prepEstimate || '12–18 mins',
-        themeId: v.themeId || 'zomato-crimson',
-        accentColor: v.accentColor || '#E23744',
-        layoutStyle: v.layoutStyle || 'zomato',
-        fontStyle: v.fontStyle || 'modern',
-        radiusStyle: v.radiusStyle || 'soft',
-        tablesText: (v.tables || []).join(', '),
-        ownerPasscode: v.ownerPasscode || '',
-      });
+      if (syncForm) {
+        const v = data.venue;
+        setVenueForm({
+          name: v.name,
+          type: v.type,
+          emoji: v.emoji,
+          tagline: v.tagline,
+          address: v.address || '',
+          coverImage: v.coverImage || '/images/bistro-dish.jpg',
+          rating: v.rating || 4.8,
+          prepEstimate: v.prepEstimate || '12–18 mins',
+          themeId: v.themeId || 'zomato-crimson',
+          accentColor: v.accentColor || '#E23744',
+          fontStyle: v.fontStyle || 'modern',
+          radiusStyle: v.radiusStyle || 'soft',
+          tablesText: (v.tables || []).join(', '),
+          ownerPasscode: v.ownerPasscode || '',
+        });
+      }
     });
   }
 
@@ -293,20 +331,20 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
 
   useEffect(() => {
     if (!token || !selectedSlug) return;
-    refreshDashboard(token, selectedSlug).catch((err) => setErrorMsg(err.message));
+    refreshDashboard(token, selectedSlug, { syncForm: true }).catch((err) => setErrorMsg(err.message));
     setQrTable('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, selectedSlug]);
 
-  // Live SSE order & dish analytics updates in Owner Panel
+  // Live SSE order & dish analytics updates in Owner Panel (without overwriting unsaved form edits)
   useEffect(() => {
     if (!token || !selectedSlug) return;
     const unsub = subscribeVenueEvents(selectedSlug, {
       onOrdersChanged: () => {
-        refreshDashboard(token, selectedSlug).catch(() => {});
+        refreshDashboard(token, selectedSlug, { syncForm: false }).catch(() => {});
       },
       onMenuChanged: () => {
-        refreshDashboard(token, selectedSlug).catch(() => {});
+        refreshDashboard(token, selectedSlug, { syncForm: false }).catch(() => {});
       },
     });
     return unsub;
@@ -356,15 +394,27 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
 
   async function handleUploadImage(file, onSuccess) {
     setUploadingPhoto(true);
+    setUploadError('');
     try {
-      const dataUrl = await readFileAsDataUrl(file);
+      const dataUrl = await prepareImageForUpload(file);
       const { url } = await api.uploadDishPhoto(token, selectedSlug, dataUrl);
       onSuccess(url);
       flash('Photo uploaded!');
     } catch (err) {
+      setUploadError(err.message);
       setErrorMsg(err.message);
     } finally {
       setUploadingPhoto(false);
+    }
+  }
+
+  async function handleSetTodaysSpecial(itemId) {
+    try {
+      await api.updateVenue(token, selectedSlug, { todaysSpecialItemId: itemId });
+      await refreshDashboard(token, selectedSlug, { syncForm: false });
+      flash(itemId ? "Updated Today's Special!" : "Today's Special set to Auto (Most Sold Today).");
+    } catch (err) {
+      setErrorMsg(err.message);
     }
   }
 
@@ -376,7 +426,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
         .map((t) => t.trim())
         .filter(Boolean);
       await api.updateVenue(token, selectedSlug, { ...venueForm, tables });
-      await refreshDashboard(token, selectedSlug);
+      await refreshDashboard(token, selectedSlug, { syncForm: true });
       if (!isOwnerMode) await loadVenues(token, selectedSlug);
       flash('Restaurant style, photos & details saved.');
     } catch (err) {
@@ -431,10 +481,10 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
         category: newItem.category,
         price: '',
         description: '',
-        image: newItem.image,
+        image: '',
         prepMinutes: 10,
         isVeg: true,
-        dietary: ['veg'],
+        dietary: [],
         popular: false,
         variantsText: '',
         addonsText: '',
@@ -448,6 +498,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
   async function handleSaveEditedDish(e) {
     e.preventDefault();
     if (!editingItem) return;
+    setModalError('');
     try {
       const { item } = await api.updateMenuItem(token, selectedSlug, editingItem.id, {
         name: editingItem.name,
@@ -464,10 +515,10 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
         addons: parseAddonsText(editingItem.addonsText),
       });
       setEditingItem(null);
-      await refreshDashboard(token, selectedSlug);
+      await refreshDashboard(token, selectedSlug, { syncForm: false });
       flash(`Updated "${item.name}".`);
     } catch (err) {
-      setErrorMsg(err.message);
+      setModalError(err.message);
     }
   }
 
@@ -791,7 +842,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                 onClick={() => setTab('style')}
               >
                 <Palette size={14} />
-                Colors, Themes & Layout
+                Colors, Themes & Branding
               </button>
               <button
                 type="button"
@@ -815,39 +866,76 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                       padding: 18,
                       borderColor: activeAccent,
                       background: 'linear-gradient(135deg, #fff 0%, #fffbeb 100%)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 14,
+                      display: 'grid',
+                      gap: 12,
                     }}
                   >
-                    {analytics.todaysSpecial ? (
-                      <>
-                        <img
-                          src={analytics.todaysSpecial.image || '/images/bistro-dish.jpg'}
-                          alt={analytics.todaysSpecial.name}
-                          style={{ width: 76, height: 76, borderRadius: 14, objectFit: 'cover', flexShrink: 0 }}
-                        />
-                        <div>
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.72rem', fontWeight: 800, color: '#b45309', textTransform: 'uppercase' }}>
-                            <Crown size={14} />
-                            Today&apos;s Special (Most Sold Today)
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                      {analytics.todaysSpecial ? (
+                        <>
+                          {analytics.todaysSpecial.image ? (
+                            <img
+                              src={analytics.todaysSpecial.image}
+                              alt={analytics.todaysSpecial.name}
+                              style={{ width: 70, height: 70, borderRadius: 14, objectFit: 'cover', flexShrink: 0 }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: 70,
+                                height: 70,
+                                borderRadius: 14,
+                                background: '#fef3c7',
+                                display: 'grid',
+                                placeItems: 'center',
+                                color: '#b45309',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Crown size={26} />
+                            </div>
+                          )}
+                          <div style={{ flex: 1 }}>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.72rem', fontWeight: 800, color: '#b45309', textTransform: 'uppercase' }}>
+                              <Crown size={14} />
+                              Today&apos;s Special ({analytics.todaysSpecial.isManual ? 'Chosen by Owner' : 'Auto: Most Sold Today'})
+                            </div>
+                            <div style={{ fontWeight: 800, fontSize: '1.1rem', marginTop: 3 }}>
+                              {analytics.todaysSpecial.name}
+                            </div>
+                            <div style={{ fontSize: '0.83rem', color: 'var(--ink-muted)', marginTop: 2 }}>
+                              <strong>{analytics.todaysSpecial.soldToday}</strong> sold today •{' '}
+                              <strong style={{ color: '#16a34a' }}>
+                                {formatINR(analytics.todaysSpecial.revenueToday)}
+                              </strong>
+                            </div>
                           </div>
-                          <div style={{ fontWeight: 800, fontSize: '1.12rem', marginTop: 3 }}>
-                            {analytics.todaysSpecial.name}
-                          </div>
-                          <div style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', marginTop: 3 }}>
-                            <strong>{analytics.todaysSpecial.soldToday}</strong> sold today •{' '}
-                            <strong style={{ color: '#16a34a' }}>
-                              {formatINR(analytics.todaysSpecial.revenueToday)}
-                            </strong>
-                          </div>
+                        </>
+                      ) : (
+                        <div style={{ color: 'var(--ink-muted)', fontSize: '0.88rem' }}>
+                          <strong>Today&apos;s Special</strong> — pick a dish below or let it highlight today&apos;s most-sold dish automatically.
                         </div>
-                      </>
-                    ) : (
-                      <div style={{ color: 'var(--ink-muted)', fontSize: '0.9rem' }}>
-                        <strong>Today&apos;s Special</strong> will appear automatically once today&apos;s first dish is ordered.
-                      </div>
-                    )}
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="label" style={{ marginBottom: 4 }}>
+                        Choose Today&apos;s Special for Customer Menu
+                      </label>
+                      <select
+                        className="select"
+                        style={{ background: '#fff' }}
+                        value={analytics.todaysSpecialItemId || ''}
+                        onChange={(e) => handleSetTodaysSpecial(e.target.value)}
+                      >
+                        <option value="">Auto (Most Sold Dish Today)</option>
+                        {bundle.menuItems.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({formatINR(m.price)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
 
                   <div className="grid-3" style={{ gap: 10 }}>
@@ -1081,6 +1169,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                     value={newItem.image}
                     onChange={(url) => setNewItem({ ...newItem, image: url })}
                     uploading={uploadingPhoto}
+                    uploadError={uploadError}
                     onUploadFile={(file) =>
                       handleUploadImage(file, (url) => setNewItem((p) => ({ ...p, image: url })))
                     }
@@ -1169,70 +1258,101 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                     Current Menu ({bundle.menuItems.length})
                   </h2>
 
-                  {bundle.menuItems.map((item) => (
-                    <div
-                      key={item.id}
-                      style={{
-                        padding: 12,
-                        borderRadius: 14,
-                        border: '1px solid var(--border)',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 10,
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 180 }}>
-                        <img
-                          src={item.image || '/images/bistro-dish.jpg'}
-                          alt={item.name}
-                          style={{ width: 52, height: 52, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }}
-                        />
-                        <div>
-                          <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>
-                            {item.name} • {formatINR(item.price)}
-                          </div>
-                          <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
-                            {item.category} • {(item.addons || []).length} toppings • {(item.variants || []).length} sizes
+                  {bundle.menuItems.map((item) => {
+                    const isSpecial = analytics?.todaysSpecialItemId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        style={{
+                          padding: 12,
+                          borderRadius: 14,
+                          border: `1px solid ${isSpecial ? activeAccent : 'var(--border)'}`,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 10,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 180 }}>
+                          {item.image ? (
+                            <img
+                              src={item.image}
+                              alt={item.name}
+                              style={{ width: 52, height: 52, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: 52,
+                                height: 52,
+                                borderRadius: 10,
+                                background: 'var(--surface-muted)',
+                                display: 'grid',
+                                placeItems: 'center',
+                                color: 'var(--ink-muted)',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <UtensilsCrossed size={18} />
+                            </div>
+                          )}
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>
+                              {item.name} • {formatINR(item.price)}
+                            </div>
+                            <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+                              {item.category} • {(item.addons || []).length} toppings • {(item.variants || []).length} sizes
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-sm"
-                          onClick={() =>
-                            setEditingItem({
-                              ...item,
-                              dietary: item.dietary || [],
-                              variantsText: formatVariantsText(item.variants),
-                              addonsText: formatAddonsText(item.addons),
-                            })
-                          }
-                        >
-                          <Pencil size={13} />
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${item.available ? 'btn-outline' : 'btn-danger-soft'}`}
-                          onClick={() => handleToggleAvailable(item)}
-                        >
-                          {item.available ? 'In Stock' : 'Sold Out'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => handleDeleteDish(item.id)}
-                          aria-label={`Delete ${item.name}`}
-                        >
-                          <Trash2 size={15} color="#be123c" />
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${isSpecial ? 'btn-dark' : 'btn-outline'}`}
+                            onClick={() => handleSetTodaysSpecial(isSpecial ? '' : item.id)}
+                            title={isSpecial ? "Unpin Today's Special" : "Set as Today's Special"}
+                          >
+                            <Crown size={13} />
+                            {isSpecial ? 'Special' : 'Set Special'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => {
+                              setModalError('');
+                              setUploadError('');
+                              setEditingItem({
+                                ...item,
+                                dietary: item.dietary || [],
+                                variantsText: formatVariantsText(item.variants),
+                                addonsText: formatAddonsText(item.addons),
+                              });
+                            }}
+                          >
+                            <Pencil size={13} />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${item.available ? 'btn-outline' : 'btn-danger-soft'}`}
+                            onClick={() => handleToggleAvailable(item)}
+                          >
+                            {item.available ? 'In Stock' : 'Sold Out'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => handleDeleteDish(item.id)}
+                            aria-label={`Delete ${item.name}`}
+                          >
+                            <Trash2 size={15} color="#be123c" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1241,7 +1361,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
             {tab === 'style' && venueForm && (
               <form className="card" style={{ padding: 22, display: 'grid', gap: 18, maxWidth: 920 }} onSubmit={handleSaveStyleAndVenue}>
                 <h2 style={{ margin: 0, fontSize: '1.18rem' }}>
-                  Theme, Layout Style & Restaurant Branding
+                  Colors, Themes & Restaurant Branding
                 </h2>
 
                 <div className="grid-2">
@@ -1269,6 +1389,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                   value={venueForm.coverImage}
                   onChange={(url) => setVenueForm({ ...venueForm, coverImage: url })}
                   uploading={uploadingPhoto}
+                  uploadError={uploadError}
                   onUploadFile={(file) =>
                     handleUploadImage(file, (url) =>
                       setVenueForm((p) => ({ ...p, coverImage: url }))
@@ -1343,33 +1464,9 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                   </div>
                 </div>
 
-                <div>
-                  <label className="label">2. Menu Layout Style</label>
-                  <div className="grid-3" style={{ gap: 10 }}>
-                    {LAYOUT_STYLES.map((l) => (
-                      <button
-                        key={l.id}
-                        type="button"
-                        onClick={() => setVenueForm({ ...venueForm, layoutStyle: l.id })}
-                        style={{
-                          textAlign: 'left',
-                          padding: 12,
-                          borderRadius: 14,
-                          background: venueForm.layoutStyle === l.id ? '#18181b' : '#fff',
-                          color: venueForm.layoutStyle === l.id ? '#fff' : '#18181b',
-                          border: '1.5px solid var(--border)',
-                        }}
-                      >
-                        <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>{l.name}</div>
-                        <div style={{ fontSize: '0.75rem', opacity: 0.78, marginTop: 3 }}>{l.desc}</div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
                 <div className="grid-2">
                   <div>
-                    <label className="label">3. Typography Mood</label>
+                    <label className="label">2. Typography Mood</label>
                     <select
                       className="select"
                       value={venueForm.fontStyle}
@@ -1383,7 +1480,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                     </select>
                   </div>
                   <div>
-                    <label className="label">4. Card & Button Corners</label>
+                    <label className="label">3. Card & Button Corners</label>
                     <select
                       className="select"
                       value={venueForm.radiusStyle}
@@ -1444,10 +1541,20 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                       </option>
                     ))}
                   </select>
-                  <button type="button" className="btn btn-dark btn-sm" onClick={() => window.print()}>
-                    <Printer size={14} />
-                    Print QR Card
-                  </button>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-dark btn-sm" onClick={() => window.print()}>
+                      <Printer size={14} />
+                      Print QR Card
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => copyText('qr-url', menuUrl)}
+                    >
+                      {copiedId === 'qr-url' ? <Check size={14} /> : <Copy size={14} />}
+                      {copiedId === 'qr-url' ? 'Copied Link' : 'Copy Menu Link'}
+                    </button>
+                  </div>
                 </div>
 
                 <QrCodeBox
@@ -1514,6 +1621,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                 value={editingItem.image}
                 onChange={(url) => setEditingItem({ ...editingItem, image: url })}
                 uploading={uploadingPhoto}
+                uploadError={uploadError}
                 onUploadFile={(file) =>
                   handleUploadImage(file, (url) =>
                     setEditingItem((p) => (p ? { ...p, image: url } : p))
@@ -1591,6 +1699,12 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                 ))}
               </div>
 
+              {modalError && (
+                <div style={{ color: '#be123c', fontSize: '0.84rem', fontWeight: 600 }}>
+                  {modalError}
+                </div>
+              )}
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
                 <button type="button" className="btn btn-outline" onClick={() => setEditingItem(null)}>
                   Cancel
@@ -1644,42 +1758,26 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                 />
               </div>
 
-              <div className="grid-2">
-                <div>
-                  <label className="label">Color Theme</label>
-                  <select
-                    className="select"
-                    value={newVenue.themeId}
-                    onChange={(e) => {
-                      const t = VENUE_THEMES.find((x) => x.id === e.target.value);
-                      setNewVenue({
-                        ...newVenue,
-                        themeId: e.target.value,
-                        accentColor: t?.accent || newVenue.accentColor,
-                      });
-                    }}
-                  >
-                    {VENUE_THEMES.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="label">Layout Style</label>
-                  <select
-                    className="select"
-                    value={newVenue.layoutStyle}
-                    onChange={(e) => setNewVenue({ ...newVenue, layoutStyle: e.target.value })}
-                  >
-                    {LAYOUT_STYLES.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label className="label">Color Theme</label>
+                <select
+                  className="select"
+                  value={newVenue.themeId}
+                  onChange={(e) => {
+                    const t = VENUE_THEMES.find((x) => x.id === e.target.value);
+                    setNewVenue({
+                      ...newVenue,
+                      themeId: e.target.value,
+                      accentColor: t?.accent || newVenue.accentColor,
+                    });
+                  }}
+                >
+                  {VENUE_THEMES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -1690,6 +1788,12 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                   onChange={(e) => setNewVenue({ ...newVenue, tablesText: e.target.value })}
                 />
               </div>
+
+              {modalError && (
+                <div style={{ color: '#be123c', fontSize: '0.84rem', fontWeight: 600 }}>
+                  {modalError}
+                </div>
+              )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
                 <button type="button" className="btn btn-outline" onClick={() => setCreatingVenue(false)}>
