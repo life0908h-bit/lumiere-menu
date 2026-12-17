@@ -478,7 +478,9 @@ export function ChefOrders({ slug, urlCode = '' }) {
                 style={{
                   padding: '10px 12px',
                   borderRadius: 12,
-                  border: '1px solid var(--border)',
+                  border: `1px solid ${item.available ? 'var(--border)' : '#d1d5db'}`,
+                  background: item.available ? '#fff' : '#f3f4f6',
+                  color: item.available ? 'var(--ink)' : '#6b7280',
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
@@ -491,7 +493,12 @@ export function ChefOrders({ slug, urlCode = '' }) {
                 </div>
                 <button
                   type="button"
-                  className={`btn btn-sm ${item.available ? 'btn-outline' : 'btn-danger-soft'}`}
+                  className={`btn btn-sm ${item.available ? 'btn-outline' : ''}`}
+                  style={
+                    item.available
+                      ? undefined
+                      : { background: '#e5e7eb', color: '#4b5563', border: '1px solid #d1d5db' }
+                  }
                   onClick={() => handleToggleAvailability(item)}
                 >
                   {item.available ? 'Available' : 'Unavailable'}

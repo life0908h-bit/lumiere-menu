@@ -361,6 +361,7 @@ export function MobileMenu({ slug, tableParam, onBack }) {
   }
 
   function handleStepFromMenu(item, delta) {
+    if (delta > 0 && !item.available) return;
     const matching = cart.filter((c) => c.menuItemId === item.id);
     if (delta > 0 && ((item.variants?.length || 0) > 0 || (item.addons?.length || 0) > 0)) {
       openCustomizer(item);
@@ -1038,12 +1039,17 @@ export function MobileMenu({ slug, tableParam, onBack }) {
               style={{
                 borderRadius: 'var(--card-radius)',
                 padding: 14,
-                background: 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface) 100%)',
-                border: '1.5px solid var(--venue-accent)',
+                background: specialDish.available
+                  ? 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface) 100%)'
+                  : '#f3f4f6',
+                border: `1.5px solid ${specialDish.available ? 'var(--venue-accent)' : '#d1d5db'}`,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 12,
                 boxShadow: 'var(--shadow-sm)',
+                ...(specialDish.available
+                  ? {}
+                  : { opacity: 0.6, filter: 'grayscale(1)', cursor: 'not-allowed', userSelect: 'none' }),
               }}
             >
               <DishImage
@@ -1083,14 +1089,25 @@ export function MobileMenu({ slug, tableParam, onBack }) {
               </div>
 
               <motion.button
-                whileTap={{ scale: 0.92 }}
+                whileTap={specialDish.available ? { scale: 0.92 } : undefined}
                 type="button"
                 className="z-add-btn"
-                style={{ minWidth: 74 }}
+                style={{
+                  minWidth: 84,
+                  ...(specialDish.available
+                    ? {}
+                    : { background: '#e5e7eb', color: '#6b7280', borderColor: '#d1d5db', cursor: 'not-allowed' }),
+                }}
                 disabled={!specialDish.available}
-                onClick={() => handleAddClick(specialDish)}
+                onClick={() => specialDish.available && handleAddClick(specialDish)}
               >
-                ADD <Plus size={14} />
+                {specialDish.available ? (
+                  <>
+                    ADD <Plus size={14} />
+                  </>
+                ) : (
+                  'Unavailable'
+                )}
               </motion.button>
             </div>
           </motion.div>
@@ -1135,7 +1152,18 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                           animate={{ opacity: 1, y: 0 }}
                           transition={{ duration: 0.28, delay: Math.min(idx * 0.04, 0.2) }}
                           className="grid-dish-card"
-                          style={{ opacity: item.available ? 1 : 0.56 }}
+                          style={
+                            item.available
+                              ? undefined
+                              : {
+                                  opacity: 0.58,
+                                  filter: 'grayscale(1)',
+                                  background: '#f3f4f6',
+                                  borderColor: '#d1d5db',
+                                  cursor: 'not-allowed',
+                                  userSelect: 'none',
+                                }
+                          }
                         >
                           <div className="grid-dish-photo">
                             <DishImage
@@ -1183,19 +1211,24 @@ export function MobileMenu({ slug, tableParam, onBack }) {
 
                             {qty === 0 ? (
                               <motion.button
-                                whileTap={{ scale: 0.94 }}
+                                whileTap={item.available ? { scale: 0.94 } : undefined}
                                 type="button"
                                 className="z-add-btn"
-                                style={{ width: '100%' }}
+                                style={{
+                                  width: '100%',
+                                  ...(item.available
+                                    ? {}
+                                    : { background: '#e5e7eb', color: '#6b7280', borderColor: '#d1d5db', cursor: 'not-allowed' }),
+                                }}
                                 disabled={!item.available}
-                                onClick={() => handleAddClick(item)}
+                                onClick={() => item.available && handleAddClick(item)}
                               >
                                 {item.available ? (
                                   <>
                                     ADD <Plus size={14} />
                                   </>
                                 ) : (
-                                  'Sold Out'
+                                  'Unavailable'
                                 )}
                               </motion.button>
                             ) : (
@@ -1229,7 +1262,18 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                           animate={{ opacity: 1, y: 0 }}
                           transition={{ duration: 0.28, delay: Math.min(idx * 0.04, 0.24) }}
                           className="z-dish-card"
-                          style={{ opacity: item.available ? 1 : 0.56 }}
+                          style={
+                            item.available
+                              ? undefined
+                              : {
+                                  opacity: 0.58,
+                                  filter: 'grayscale(1)',
+                                  background: '#f3f4f6',
+                                  borderColor: '#d1d5db',
+                                  cursor: 'not-allowed',
+                                  userSelect: 'none',
+                                }
+                          }
                         >
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', marginBottom: 5 }}>
@@ -1249,8 +1293,8 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                                 </span>
                               )}
                               {!item.available && (
-                                <span className="badge" style={{ background: '#fee2e2', color: '#991b1b' }}>
-                                  Sold Out
+                                <span className="badge" style={{ background: '#e5e7eb', color: '#4b5563' }}>
+                                  Unavailable
                                 </span>
                               )}
                             </div>
@@ -1307,13 +1351,24 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                             <div className="z-add-btn-wrap">
                               {qty === 0 ? (
                                 <motion.button
-                                  whileTap={{ scale: 0.92 }}
+                                  whileTap={item.available ? { scale: 0.92 } : undefined}
                                   type="button"
                                   className="z-add-btn"
+                                  style={
+                                    item.available
+                                      ? undefined
+                                      : { background: '#e5e7eb', color: '#6b7280', borderColor: '#d1d5db', cursor: 'not-allowed' }
+                                  }
                                   disabled={!item.available}
-                                  onClick={() => handleAddClick(item)}
+                                  onClick={() => item.available && handleAddClick(item)}
                                 >
-                                  ADD <Plus size={14} />
+                                  {item.available ? (
+                                    <>
+                                      ADD <Plus size={14} />
+                                    </>
+                                  ) : (
+                                    'Unavailable'
+                                  )}
                                 </motion.button>
                               ) : (
                                 <motion.div initial={{ scale: 0.9 }} animate={{ scale: 1 }} className="z-stepper">
