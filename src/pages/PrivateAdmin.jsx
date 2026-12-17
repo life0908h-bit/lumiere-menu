@@ -1410,7 +1410,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                             className={`btn btn-sm ${item.available ? 'btn-outline' : 'btn-danger-soft'}`}
                             onClick={() => handleToggleAvailable(item)}
                           >
-                            {item.available ? 'In Stock' : 'Sold Out'}
+                            {item.available ? 'Available' : 'Unavailable'}
                           </button>
                           <button
                             type="button"

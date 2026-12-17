@@ -1677,21 +1677,19 @@ export function MobileMenu({ slug, tableParam, onBack }) {
                 <form onSubmit={handleConfirmOrder} style={{ display: 'grid', gap: 14 }}>
                   <div className="grid-2">
                     <div>
-                      <label className="label">Table / Pickup</label>
-                      <select
-                        className="select"
-                        value={tableLabel}
-                        onChange={(e) => setTableLabel(e.target.value)}
+                      <label className="label">Table (from QR)</label>
+                      <div
+                        className="input"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          fontWeight: 700,
+                          background: 'var(--surface-muted)',
+                          color: 'var(--ink)',
+                        }}
                       >
-                        {(venue.tables || ['Counter']).map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                        {tableLabel && !(venue.tables || []).includes(tableLabel) && (
-                          <option value={tableLabel}>{tableLabel}</option>
-                        )}
-                      </select>
+                        {tableLabel || tableParam || venue.tables?.[0] || 'Table 1'}
+                      </div>
                     </div>
                     <div>
                       <label className="label">

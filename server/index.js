@@ -253,6 +253,9 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
 
   app.patch('/api/chef/:slug/orders/:orderId', requireChefOrOwner, (req, res) => {
     try {
+      if (req.authClaims?.role === 'chef' && req.body?.status === 'cancelled') {
+        return res.status(403).json({ error: 'Chefs cannot cancel orders' });
+      }
       const order = store.updateOrderStatus(
         req.params.slug,
         req.params.orderId,
@@ -265,6 +268,26 @@ export function createApp({ dbPath, adminPasscode, venueSlug } = {}) {
         analytics: bundle.analytics,
       });
       res.json({ order: sanitizeChefOrder(order) });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.patch('/api/chef/:slug/menu/:itemId', requireChefOrOwner, (req, res) => {
+    try {
+      const item = store.updateMenuItem(req.params.slug, req.params.itemId, {
+        available: Boolean(req.body?.available),
+      });
+      if (!item) return res.status(404).json({ error: 'Menu item not found' });
+      broadcast(req.params.slug, 'menu:changed', { item });
+      res.json({
+        item: {
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          available: item.available !== false,
+        },
+      });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }

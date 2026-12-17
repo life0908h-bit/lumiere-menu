@@ -4,9 +4,9 @@ import {
   Clock,
   Lock,
   LogOut,
-  MoreVertical,
   Receipt,
   RefreshCw,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { api, subscribeVenueEvents } from '../api';
 
@@ -26,8 +26,9 @@ export function ChefOrders({ slug, urlCode = '' }) {
   const [loading, setLoading] = useState(false);
   const [venue, setVenue] = useState(null);
   const [orders, setOrders] = useState([]);
+  const [menuItems, setMenuItems] = useState([]);
+  const [activeTab, setActiveTab] = useState('orders');
   const [statusFilter, setStatusFilter] = useState('active');
-  const [openMenuId, setOpenMenuId] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   async function refreshOrders(tok = token) {
@@ -37,6 +38,7 @@ export function ChefOrders({ slug, urlCode = '' }) {
       const data = await api.getChefOrders(tok, slug);
       setVenue(data.venue || null);
       setOrders(data.orders || []);
+      setMenuItems(data.menuItems || []);
       setErrorMsg('');
     } catch (err) {
       if (/authentication|401/i.test(err.message)) {
@@ -79,7 +81,7 @@ export function ChefOrders({ slug, urlCode = '' }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, slug]);
 
-  // Live SSE + serverless polling updates for incoming kitchen orders
+  // Live SSE + serverless polling updates for incoming kitchen orders & stock
   useEffect(() => {
     if (!token || !slug) return;
     const unsub = subscribeVenueEvents(slug, {
@@ -114,6 +116,7 @@ export function ChefOrders({ slug, urlCode = '' }) {
   function handleLogout() {
     setToken('');
     setOrders([]);
+    setMenuItems([]);
     try {
       sessionStorage.removeItem(storageKey);
     } catch {
@@ -124,6 +127,15 @@ export function ChefOrders({ slug, urlCode = '' }) {
   async function handleStatusChange(orderId, status) {
     try {
       await api.updateChefOrderStatus(token, slug, orderId, status);
+      await refreshOrders(token);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  async function handleToggleAvailability(item) {
+    try {
+      await api.updateChefItemAvailability(token, slug, item.id, !item.available);
       await refreshOrders(token);
     } catch (err) {
       setErrorMsg(err.message);
@@ -177,14 +189,12 @@ export function ChefOrders({ slug, urlCode = '' }) {
             </div>
             <div>
               <h1 style={{ margin: 0, fontSize: '1.15rem' }}>Chef Kitchen Orders</h1>
-              <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-                {slug}
-              </div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>{slug}</div>
             </div>
           </div>
 
           <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
-            Enter your kitchen passcode to view incoming orders and cooking instructions.
+            Enter your kitchen passcode to view incoming orders and manage dish availability.
           </p>
 
           <div>
@@ -242,7 +252,7 @@ export function ChefOrders({ slug, urlCode = '' }) {
                 {venue ? `${venue.emoji} ${venue.name}` : slug}
               </div>
               <div style={{ fontSize: '0.74rem', color: '#9ca3af' }}>
-                Chef Kitchen Display — Orders Only
+                Chef Kitchen Display
               </div>
             </div>
           </div>
@@ -286,215 +296,210 @@ export function ChefOrders({ slug, urlCode = '' }) {
           </div>
         )}
 
-        {/* Filter Bar */}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          {[
-            { id: 'active', label: 'Active Queue' },
-            { id: 'confirmed', label: 'Confirmed' },
-            { id: 'preparing', label: 'Preparing' },
-            { id: 'ready', label: 'Ready' },
-            { id: 'served', label: 'Served' },
-            { id: 'all', label: 'All Orders' },
-          ].map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              className={`btn btn-sm ${statusFilter === f.id ? 'btn-dark' : 'btn-outline'}`}
-              onClick={() => setStatusFilter(f.id)}
-            >
-              {f.label}
-            </button>
-          ))}
+        {/* Chef View Tabs */}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${activeTab === 'orders' ? 'btn-dark' : 'btn-outline'}`}
+            onClick={() => setActiveTab('orders')}
+          >
+            <Receipt size={15} />
+            Orders ({orders.length})
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${activeTab === 'stock' ? 'btn-dark' : 'btn-outline'}`}
+            onClick={() => setActiveTab('stock')}
+          >
+            <UtensilsCrossed size={15} />
+            Dish Availability ({menuItems.length})
+          </button>
         </div>
 
-        {/* Orders List (NO money/prices/revenue/QR) */}
-        <div className="card" style={{ padding: 16, display: 'grid', gap: 12 }}>
-          <h2 style={{ margin: 0, fontSize: '1.08rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Receipt size={18} />
-            Kitchen Orders ({filteredOrders.length})
-          </h2>
-
-          {filteredOrders.length === 0 ? (
-            <div style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)' }}>
-              No orders in this queue.
+        {activeTab === 'orders' && (
+          <>
+            {/* Filter Bar */}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {[
+                { id: 'active', label: 'Active Queue' },
+                { id: 'confirmed', label: 'Confirmed' },
+                { id: 'preparing', label: 'Preparing' },
+                { id: 'ready', label: 'Ready' },
+                { id: 'served', label: 'Served' },
+                { id: 'all', label: 'All Orders' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={`btn btn-sm ${statusFilter === f.id ? 'btn-dark' : 'btn-outline'}`}
+                  onClick={() => setStatusFilter(f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
-          ) : (
-            filteredOrders.map((order) => (
+
+            {/* Orders List (NO money/prices/revenue/QR, NO cancel option for chef) */}
+            <div className="card" style={{ padding: 16, display: 'grid', gap: 12 }}>
+              <h2 style={{ margin: 0, fontSize: '1.08rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Receipt size={18} />
+                Kitchen Orders ({filteredOrders.length})
+              </h2>
+
+              {filteredOrders.length === 0 ? (
+                <div style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)' }}>
+                  No orders in this queue.
+                </div>
+              ) : (
+                filteredOrders.map((order) => (
+                  <div
+                    key={order.id}
+                    style={{
+                      padding: 14,
+                      borderRadius: 14,
+                      border: '1px solid var(--border)',
+                      background: '#fff',
+                      display: 'grid',
+                      gap: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 800, fontSize: '1.05rem' }}>
+                          #{order.orderNumber}
+                        </span>
+                        <span className="badge" style={{ background: '#18181b', color: '#fff' }}>
+                          {order.tableLabel}
+                        </span>
+                        <span style={{ fontWeight: 700, fontSize: '0.94rem' }}>
+                          {order.customerName}
+                        </span>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            fontSize: '0.76rem',
+                            color: 'var(--ink-muted)',
+                          }}
+                        >
+                          <Clock size={12} />
+                          {new Date(order.createdAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+
+                      <span className="badge" style={{ textTransform: 'uppercase' }}>
+                        {order.status}
+                      </span>
+                    </div>
+
+                    {/* Dish list & instructions (zero money values) */}
+                    <div style={{ display: 'grid', gap: 6 }}>
+                      {(order.items || []).map((line, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            padding: '8px 10px',
+                            borderRadius: 10,
+                            background: 'var(--surface-muted)',
+                            fontSize: '0.9rem',
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, color: 'var(--ink)' }}>
+                            {line.quantity}× {line.name}
+                            {line.variantName && (
+                              <span style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>
+                                {' '}
+                                ({line.variantName})
+                              </span>
+                            )}
+                          </div>
+                          {line.addons?.length > 0 && (
+                            <div style={{ fontSize: '0.8rem', color: 'var(--ink-muted)', marginTop: 2 }}>
+                              + {line.addons.map((a) => a.name).join(', ')}
+                            </div>
+                          )}
+                          {line.instructions && (
+                            <div style={{ fontSize: '0.82rem', color: '#c2410c', fontWeight: 700, marginTop: 3 }}>
+                              Instruction: “{line.instructions}”
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                      {order.orderNote && (
+                        <div style={{ fontSize: '0.84rem', color: '#c2410c', fontWeight: 700 }}>
+                          Order Note: {order.orderNote}
+                        </div>
+                      )}
+                    </div>
+
+                    {order.status !== 'cancelled' && (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {ORDER_STEPS.map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            className={`btn btn-sm ${order.status === st ? 'btn-dark' : 'btn-outline'}`}
+                            style={{ textTransform: 'capitalize' }}
+                            onClick={() => handleStatusChange(order.id, st)}
+                          >
+                            {st}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </>
+        )}
+
+        {activeTab === 'stock' && (
+          <div className="card" style={{ padding: 16, display: 'grid', gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: '1.08rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <UtensilsCrossed size={18} />
+              Switch Dish Availability
+            </h2>
+            {menuItems.map((item) => (
               <div
-                key={order.id}
+                key={item.id}
                 style={{
-                  padding: 14,
-                  borderRadius: 14,
+                  padding: '10px 12px',
+                  borderRadius: 12,
                   border: '1px solid var(--border)',
-                  background: '#fff',
-                  display: 'grid',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
                   gap: 10,
                 }}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                  }}
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>{item.name}</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>{item.category}</div>
+                </div>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${item.available ? 'btn-outline' : 'btn-danger-soft'}`}
+                  onClick={() => handleToggleAvailability(item)}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontWeight: 800, fontSize: '1.05rem' }}>
-                      #{order.orderNumber}
-                    </span>
-                    <span className="badge" style={{ background: '#18181b', color: '#fff' }}>
-                      {order.tableLabel}
-                    </span>
-                    <span style={{ fontWeight: 700, fontSize: '0.94rem' }}>
-                      {order.customerName}
-                    </span>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
-                        fontSize: '0.76rem',
-                        color: 'var(--ink-muted)',
-                      }}
-                    >
-                      <Clock size={12} />
-                      {new Date(order.createdAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, position: 'relative' }}>
-                    <span className="badge" style={{ textTransform: 'uppercase' }}>
-                      {order.status}
-                    </span>
-                    {order.status !== 'cancelled' && (
-                      <>
-                        <button
-                          type="button"
-                          aria-label={`Order #${order.orderNumber} actions`}
-                          onClick={() =>
-                            setOpenMenuId((prev) => (prev === order.id ? null : order.id))
-                          }
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: 'var(--ink-muted)',
-                            padding: 4,
-                            borderRadius: 8,
-                            display: 'grid',
-                            placeItems: 'center',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <MoreVertical size={16} />
-                        </button>
-                        {openMenuId === order.id && (
-                          <div
-                            style={{
-                              position: 'absolute',
-                              top: '100%',
-                              right: 0,
-                              marginTop: 4,
-                              minWidth: 142,
-                              background: '#fff',
-                              border: '1px solid var(--border)',
-                              borderRadius: 10,
-                              boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
-                              padding: 4,
-                              zIndex: 30,
-                            }}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                handleStatusChange(order.id, 'cancelled');
-                              }}
-                              style={{
-                                width: '100%',
-                                border: 'none',
-                                background: 'transparent',
-                                color: '#be123c',
-                                padding: '8px 10px',
-                                borderRadius: 7,
-                                fontSize: '0.82rem',
-                                fontWeight: 700,
-                                textAlign: 'left',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              Cancel Order
-                            </button>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {/* Dish list & instructions (zero money values) */}
-                <div style={{ display: 'grid', gap: 6 }}>
-                  {(order.items || []).map((line, idx) => (
-                    <div
-                      key={idx}
-                      style={{
-                        padding: '8px 10px',
-                        borderRadius: 10,
-                        background: 'var(--surface-muted)',
-                        fontSize: '0.9rem',
-                      }}
-                    >
-                      <div style={{ fontWeight: 700, color: 'var(--ink)' }}>
-                        {line.quantity}× {line.name}
-                        {line.variantName && (
-                          <span style={{ fontWeight: 500, color: 'var(--ink-muted)' }}>
-                            {' '}
-                            ({line.variantName})
-                          </span>
-                        )}
-                      </div>
-                      {line.addons?.length > 0 && (
-                        <div style={{ fontSize: '0.8rem', color: 'var(--ink-muted)', marginTop: 2 }}>
-                          + {line.addons.map((a) => a.name).join(', ')}
-                        </div>
-                      )}
-                      {line.instructions && (
-                        <div style={{ fontSize: '0.82rem', color: '#c2410c', fontWeight: 700, marginTop: 3 }}>
-                          Instruction: “{line.instructions}”
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                  {order.orderNote && (
-                    <div style={{ fontSize: '0.84rem', color: '#c2410c', fontWeight: 700 }}>
-                      Order Note: {order.orderNote}
-                    </div>
-                  )}
-                </div>
-
-                {order.status !== 'cancelled' && (
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {ORDER_STEPS.map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        className={`btn btn-sm ${order.status === st ? 'btn-dark' : 'btn-outline'}`}
-                        style={{ textTransform: 'capitalize' }}
-                        onClick={() => handleStatusChange(order.id, st)}
-                      >
-                        {st}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                  {item.available ? 'Available' : 'Unavailable'}
+                </button>
               </div>
-            ))
-          )}
-        </div>
+            ))}
+          </div>
+        )}
       </main>
     </div>
   );

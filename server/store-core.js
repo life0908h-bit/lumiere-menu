@@ -286,6 +286,14 @@ export class StoreCore {
       .filter((o) => o.venueId === venue.id)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .map(sanitizeChefOrder);
+    const menuItems = this.db.menuItems
+      .filter((m) => m.venueId === venue.id)
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        category: m.category,
+        available: m.available !== false,
+      }));
     return {
       venue: {
         id: venue.id,
@@ -295,6 +303,7 @@ export class StoreCore {
         type: venue.type,
       },
       orders,
+      menuItems,
     };
   }
 

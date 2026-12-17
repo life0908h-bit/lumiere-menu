@@ -281,6 +281,39 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     assert.equal(firstChefOrder.paymentMethod, undefined);
     assert.equal(firstChefOrder.items[0].price, undefined);
     assert.equal(chefBundle.analytics, undefined);
+    assert.ok(Array.isArray(chefBundle.menuItems) && chefBundle.menuItems.length > 0);
+    assert.equal(chefBundle.menuItems[0].price, undefined);
+
+    // Chef cannot cancel an order (403)
+    const chefCancelRes = await fetch(
+      `${srv.baseUrl}/api/chef/${venue.slug}/orders/${order.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-token': chefToken,
+        },
+        body: JSON.stringify({ status: 'cancelled' }),
+      }
+    );
+    assert.equal(chefCancelRes.status, 403);
+
+    // Chef can switch a dish to Unavailable
+    const chefStockRes = await fetch(
+      `${srv.baseUrl}/api/chef/${venue.slug}/menu/${dish1.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-token': chefToken,
+        },
+        body: JSON.stringify({ available: false }),
+      }
+    );
+    assert.equal(chefStockRes.status, 200);
+    const { item: toggledItem } = await chefStockRes.json();
+    assert.equal(toggledItem.available, false);
+    assert.equal(toggledItem.price, undefined);
 
     // 12. Today's Special works automatically on seeded venues even before new orders today
     const seededSaffronRes = await fetch(`${srv.baseUrl}/api/menus/saffron-and-stone`);

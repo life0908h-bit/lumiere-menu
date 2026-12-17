@@ -72,6 +72,15 @@ export const api = {
         body: JSON.stringify({ status }),
       }
     ),
+  updateChefItemAvailability: (token, slug, itemId, available) =>
+    request(
+      `/api/chef/${encodeURIComponent(slug)}/menu/${encodeURIComponent(itemId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'x-admin-token': token },
+        body: JSON.stringify({ available }),
+      }
+    ),
 
   // Master-only Venue Management
   adminListVenues: (token) =>

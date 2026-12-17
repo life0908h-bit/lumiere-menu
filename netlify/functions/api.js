@@ -232,11 +232,47 @@ export function createServerlessHandler({
       }
       try {
         const body = await readJsonBody(req);
+        if (claims.role === 'chef' && body?.status === 'cancelled') {
+          return jsonResponse({ error: 'Chefs cannot cancel orders' }, 403);
+        }
         const store = await loadStore();
         const order = store.updateOrderStatus(slug, orderId, body?.status);
         if (!order) return jsonResponse({ error: 'Order not found' }, 404);
         await store.flush();
         return jsonResponse({ order: sanitizeChefOrder(order) });
+      } catch (err) {
+        return jsonResponse({ error: err.message }, 400);
+      }
+    }
+
+    const chefMenuMatch = pathname.match(/^\/api\/chef\/([^/]+)\/menu\/([^/]+)$/);
+    if (chefMenuMatch && method === 'PATCH') {
+      const slug = decodeURIComponent(chefMenuMatch[1]);
+      const itemId = decodeURIComponent(chefMenuMatch[2]);
+      const claims = getTokenClaims(req);
+      const authorized =
+        claims &&
+        (claims.role === 'master' ||
+          ((claims.role === 'owner' || claims.role === 'chef') && claims.slug === slug));
+      if (!authorized) {
+        return jsonResponse({ error: 'Chef kitchen authentication required' }, 401);
+      }
+      try {
+        const body = await readJsonBody(req);
+        const store = await loadStore();
+        const item = store.updateMenuItem(slug, itemId, {
+          available: Boolean(body?.available),
+        });
+        if (!item) return jsonResponse({ error: 'Menu item not found' }, 404);
+        await store.flush();
+        return jsonResponse({
+          item: {
+            id: item.id,
+            name: item.name,
+            category: item.category,
+            available: item.available !== false,
+          },
+        });
       } catch (err) {
         return jsonResponse({ error: err.message }, 400);
       }
