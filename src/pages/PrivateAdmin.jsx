@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   Check,
@@ -40,38 +40,148 @@ const DIETARY_OPTIONS = [
   { id: 'spicy', label: 'Spicy' },
 ];
 
-function parseVariantsText(text) {
-  return String(text || '')
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => {
-      const [name, delta] = p.split(':').map((s) => s.trim());
-      return { name, priceDelta: Number(delta) || 0 };
-    })
-    .filter((v) => v.name);
+function normalizeOptionItems(items, priceKey) {
+  if (!Array.isArray(items)) return [];
+  return items
+    .map((item) => ({
+      ...(item.id ? { id: item.id } : {}),
+      name: String(item.name || '').trim(),
+      [priceKey]: Math.max(0, Number(item[priceKey]) || 0),
+    }))
+    .filter((item) => item.name);
 }
 
-function formatVariantsText(variants) {
-  if (!Array.isArray(variants) || variants.length === 0) return '';
-  return variants.map((v) => `${v.name}:${v.priceDelta}`).join(', ');
-}
+/**
+ * Row-based editor for dish Size Variants and Extra Toppings.
+ * Typing a name and pressing Enter adds the item and focuses its price input underneath.
+ */
+function OptionListEditor({
+  label,
+  namePlaceholder,
+  priceLabel,
+  items = [],
+  priceKey,
+  onChange,
+}) {
+  const [draftName, setDraftName] = useState('');
+  const [focusIndex, setFocusIndex] = useState(null);
+  const nameInputRef = useRef(null);
+  const priceRefs = useRef([]);
 
-function parseAddonsText(text) {
-  return String(text || '')
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => {
-      const [name, price] = p.split(':').map((s) => s.trim());
-      return { name, price: Number(price) || 0 };
-    })
-    .filter((a) => a.name);
-}
+  useEffect(() => {
+    if (focusIndex !== null && priceRefs.current[focusIndex]) {
+      priceRefs.current[focusIndex].focus();
+      setFocusIndex(null);
+    }
+  }, [focusIndex, items.length]);
 
-function formatAddonsText(addons) {
-  if (!Array.isArray(addons) || addons.length === 0) return '';
-  return addons.map((a) => `${a.name}:${a.price}`).join(', ');
+  function addEntry() {
+    const clean = draftName.trim();
+    if (!clean) return;
+    const next = [...items, { name: clean, [priceKey]: '' }];
+    onChange(next);
+    setDraftName('');
+    setFocusIndex(next.length - 1);
+  }
+
+  function updateEntry(index, patch) {
+    onChange(items.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  }
+
+  function removeEntry(index) {
+    onChange(items.filter((_, i) => i !== index));
+  }
+
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <label className="label" style={{ margin: 0 }}>{label}</label>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <input
+          ref={nameInputRef}
+          type="text"
+          className="input"
+          placeholder={namePlaceholder}
+          value={draftName}
+          onChange={(e) => setDraftName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              addEntry();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="btn btn-outline btn-sm"
+          style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+          onClick={addEntry}
+        >
+          <Plus size={14} />
+          Add
+        </button>
+      </div>
+
+      {items.length > 0 && (
+        <div style={{ display: 'grid', gap: 8 }}>
+          {items.map((item, idx) => (
+            <div
+              key={item.id || `opt-${idx}`}
+              style={{
+                padding: 10,
+                borderRadius: 12,
+                border: '1px solid var(--border)',
+                background: 'var(--surface-muted)',
+                display: 'grid',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input
+                  type="text"
+                  className="input"
+                  style={{ background: '#fff', fontWeight: 700 }}
+                  value={item.name}
+                  onChange={(e) => updateEntry(idx, { name: e.target.value })}
+                />
+                <button
+                  type="button"
+                  aria-label={`Remove ${item.name || 'option'}`}
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => removeEntry(idx)}
+                >
+                  <X size={15} color="#be123c" />
+                </button>
+              </div>
+              <div style={{ display: 'grid', gap: 3 }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--ink-muted)' }}>
+                  {priceLabel}
+                </span>
+                <input
+                  ref={(el) => {
+                    priceRefs.current[idx] = el;
+                  }}
+                  type="number"
+                  min="0"
+                  step="any"
+                  className="input"
+                  style={{ background: '#fff' }}
+                  placeholder="0"
+                  value={item[priceKey] === undefined ? '' : item[priceKey]}
+                  onChange={(e) => updateEntry(idx, { [priceKey]: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      nameInputRef.current?.focus();
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function readFileAsDataUrl(file) {
@@ -253,8 +363,8 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
     isVeg: true,
     dietary: [],
     popular: false,
-    variantsText: '',
-    addonsText: '',
+    variants: [],
+    addons: [],
   });
   const [editingItem, setEditingItem] = useState(null);
   const [qrTable, setQrTable] = useState('');
@@ -475,8 +585,8 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
         ...newItem,
         price: Number(newItem.price),
         prepMinutes: Number(newItem.prepMinutes) || 10,
-        variants: parseVariantsText(newItem.variantsText),
-        addons: parseAddonsText(newItem.addonsText),
+        variants: normalizeOptionItems(newItem.variants, 'priceDelta'),
+        addons: normalizeOptionItems(newItem.addons, 'price'),
       });
       await refreshDashboard(token, selectedSlug);
       setNewItem({
@@ -489,8 +599,8 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
         isVeg: true,
         dietary: [],
         popular: false,
-        variantsText: '',
-        addonsText: '',
+        variants: [],
+        addons: [],
       });
       flash(`Added "${item.name}" to menu.`);
     } catch (err) {
@@ -514,8 +624,8 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
         dietary: editingItem.dietary || [],
         popular: Boolean(editingItem.popular),
         available: editingItem.available !== false,
-        variants: parseVariantsText(editingItem.variantsText),
-        addons: parseAddonsText(editingItem.addonsText),
+        variants: normalizeOptionItems(editingItem.variants, 'priceDelta'),
+        addons: normalizeOptionItems(editingItem.addons, 'price'),
       });
       setEditingItem(null);
       await refreshDashboard(token, selectedSlug, { syncForm: false });
@@ -1256,38 +1366,35 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                     />
                   </div>
 
-                  <div className="grid-2">
-                    <div>
-                      <label className="label">Prep Time (mins)</label>
-                      <input
-                        className="input"
-                        type="number"
-                        min="1"
-                        max="120"
-                        value={newItem.prepMinutes}
-                        onChange={(e) => setNewItem({ ...newItem, prepMinutes: e.target.value })}
-                      />
-                    </div>
-                    <div>
-                      <label className="label">Size Variants (Name:₹Extra)</label>
-                      <input
-                        className="input"
-                        placeholder="Regular:0, Large:80"
-                        value={newItem.variantsText}
-                        onChange={(e) => setNewItem({ ...newItem, variantsText: e.target.value })}
-                      />
-                    </div>
-                  </div>
-
                   <div>
-                    <label className="label">Extra Toppings / Add-ons (Name:₹Price)</label>
+                    <label className="label">Prep Time (mins)</label>
                     <input
                       className="input"
-                      placeholder="Extra Cheese:60, Truffle Oil:80"
-                      value={newItem.addonsText}
-                      onChange={(e) => setNewItem({ ...newItem, addonsText: e.target.value })}
+                      type="number"
+                      min="1"
+                      max="120"
+                      value={newItem.prepMinutes}
+                      onChange={(e) => setNewItem({ ...newItem, prepMinutes: e.target.value })}
                     />
                   </div>
+
+                  <OptionListEditor
+                    label="Size Variants"
+                    namePlaceholder="Type size (e.g. Medium) & press Enter"
+                    priceLabel="Extra Money (₹)"
+                    items={newItem.variants}
+                    priceKey="priceDelta"
+                    onChange={(variants) => setNewItem({ ...newItem, variants })}
+                  />
+
+                  <OptionListEditor
+                    label="Extra Toppings / Add-ons"
+                    namePlaceholder="Type topping (e.g. Extra Cheese) & press Enter"
+                    priceLabel="Additional Price (₹)"
+                    items={newItem.addons}
+                    priceKey="price"
+                    onChange={(addons) => setNewItem({ ...newItem, addons })}
+                  />
 
                   <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
                     <button
@@ -1397,8 +1504,8 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                               setEditingItem({
                                 ...item,
                                 dietary: item.dietary || [],
-                                variantsText: formatVariantsText(item.variants),
-                                addonsText: formatAddonsText(item.addons),
+                                variants: Array.isArray(item.variants) ? item.variants : [],
+                                addons: Array.isArray(item.addons) ? item.addons : [],
                               });
                             }}
                           >
@@ -1721,36 +1828,35 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                 />
               </div>
 
-              <div className="grid-2">
-                <div>
-                  <label className="label">Prep Time (mins)</label>
-                  <input
-                    className="input"
-                    type="number"
-                    min="1"
-                    max="120"
-                    value={editingItem.prepMinutes}
-                    onChange={(e) => setEditingItem({ ...editingItem, prepMinutes: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label className="label">Size Variants (Name:₹Extra)</label>
-                  <input
-                    className="input"
-                    value={editingItem.variantsText || ''}
-                    onChange={(e) => setEditingItem({ ...editingItem, variantsText: e.target.value })}
-                  />
-                </div>
-              </div>
-
               <div>
-                <label className="label">Extra Toppings / Add-ons (Name:₹Price)</label>
+                <label className="label">Prep Time (mins)</label>
                 <input
                   className="input"
-                  value={editingItem.addonsText || ''}
-                  onChange={(e) => setEditingItem({ ...editingItem, addonsText: e.target.value })}
+                  type="number"
+                  min="1"
+                  max="120"
+                  value={editingItem.prepMinutes}
+                  onChange={(e) => setEditingItem({ ...editingItem, prepMinutes: e.target.value })}
                 />
               </div>
+
+              <OptionListEditor
+                label="Size Variants"
+                namePlaceholder="Type size (e.g. Medium) & press Enter"
+                priceLabel="Extra Money (₹)"
+                items={editingItem.variants || []}
+                priceKey="priceDelta"
+                onChange={(variants) => setEditingItem({ ...editingItem, variants })}
+              />
+
+              <OptionListEditor
+                label="Extra Toppings / Add-ons"
+                namePlaceholder="Type topping (e.g. Extra Cheese) & press Enter"
+                priceLabel="Additional Price (₹)"
+                items={editingItem.addons || []}
+                priceKey="price"
+                onChange={(addons) => setEditingItem({ ...editingItem, addons })}
+              />
 
               <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
                 <button
