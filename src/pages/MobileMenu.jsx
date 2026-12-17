@@ -290,7 +290,19 @@ export function MobileMenu({ slug, tableParam, onBack }) {
       if (!map.has(item.category)) map.set(item.category, []);
       map.get(item.category).push(item);
     }
-    return Array.from(map.entries());
+    const entries = Array.from(map.entries()).map(([cat, items]) => [
+      cat,
+      [...items].sort(
+        (a, b) => Number(b.available !== false) - Number(a.available !== false)
+      ),
+    ]);
+    // Push categories that have only unavailable dishes to the bottom of the menu
+    entries.sort(([, aItems], [, bItems]) => {
+      const aHasAvail = aItems.some((i) => i.available !== false);
+      const bHasAvail = bItems.some((i) => i.available !== false);
+      return Number(bHasAvail) - Number(aHasAvail);
+    });
+    return entries;
   }, [filteredItems]);
 
   const cartCount = cart.reduce((sum, l) => sum + l.quantity, 0);
