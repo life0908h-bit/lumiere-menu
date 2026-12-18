@@ -315,8 +315,11 @@ export class StoreCore {
     const baseVenue = includePasscode
       ? venue
       : sanitizePublicVenue(venue);
+    const derivedCategories = Array.isArray(venue.categories)
+      ? venue.categories
+      : [...new Set(menuItems.map((m) => m.category).filter(Boolean))];
     const result = {
-      venue: baseVenue,
+      venue: { ...baseVenue, categories: derivedCategories },
       menuItems,
       todaysSpecial: analytics.todaysSpecial,
     };
@@ -449,6 +452,18 @@ export class StoreCore {
       const cleanTables = patch.tables.map((t) => String(t).trim()).filter(Boolean);
       if (cleanTables.length) venue.tables = cleanTables;
     }
+    if (Array.isArray(patch.categories)) {
+      const cleanCategories = [
+        ...new Set(patch.categories.map((c) => String(c).trim()).filter(Boolean)),
+      ];
+      venue.categories = cleanCategories;
+      const fallbackCategory = cleanCategories[0] || 'Menu';
+      for (const item of this.db.menuItems) {
+        if (item.venueId === venue.id && !cleanCategories.includes(item.category)) {
+          item.category = fallbackCategory;
+        }
+      }
+    }
 
     this.#persist();
     return venue;
@@ -499,6 +514,9 @@ export class StoreCore {
     };
 
     this.db.menuItems.push(item);
+    if (Array.isArray(venue.categories) && !venue.categories.includes(item.category)) {
+      venue.categories.push(item.category);
+    }
     this.#persist();
     return item;
   }
@@ -514,7 +532,12 @@ export class StoreCore {
       if (!name) throw new Error('Dish name cannot be empty');
       item.name = name;
     }
-    if (patch.category !== undefined) item.category = String(patch.category).trim() || item.category;
+    if (patch.category !== undefined) {
+      item.category = String(patch.category).trim() || item.category;
+      if (Array.isArray(venue.categories) && !venue.categories.includes(item.category)) {
+        venue.categories.push(item.category);
+      }
+    }
     if (patch.price !== undefined) {
       const price = Number(patch.price);
       if (!Number.isFinite(price) || price < 0) throw new Error('Invalid INR price');

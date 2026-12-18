@@ -367,6 +367,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
     addons: [],
   });
   const [editingItem, setEditingItem] = useState(null);
+  const [newCategoryName, setNewCategoryName] = useState('');
   const [qrTable, setQrTable] = useState('');
   const [openOrderMenuId, setOpenOrderMenuId] = useState(null);
 
@@ -573,6 +574,51 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
       await loadVenues(token, venue.slug);
       setTab('menu');
       flash(`Created "${venue.name}" • Owner passcode: ${venue.ownerPasscode}`);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  const venueCategories = (() => {
+    const raw = bundle?.venue?.categories;
+    if (Array.isArray(raw) && raw.length > 0) return raw;
+    const fromItems = [...new Set((bundle?.menuItems || []).map((m) => m.category).filter(Boolean))];
+    return fromItems.length > 0 ? fromItems : ['Signature Dishes'];
+  })();
+
+  async function handleAddCategory(e) {
+    e?.preventDefault?.();
+    const clean = newCategoryName.trim();
+    if (!clean) return;
+    if (venueCategories.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      setNewCategoryName('');
+      return;
+    }
+    try {
+      const nextCategories = [...venueCategories, clean];
+      await api.updateVenue(token, selectedSlug, { categories: nextCategories });
+      await refreshDashboard(token, selectedSlug, { syncForm: false });
+      setNewItem((prev) => ({ ...prev, category: clean }));
+      setNewCategoryName('');
+      flash(`Added category "${clean}".`);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  async function handleRemoveCategory(cat) {
+    if (venueCategories.length <= 1) {
+      setErrorMsg('Keep at least 1 category in the menu.');
+      return;
+    }
+    try {
+      const nextCategories = venueCategories.filter((c) => c !== cat);
+      await api.updateVenue(token, selectedSlug, { categories: nextCategories });
+      await refreshDashboard(token, selectedSlug, { syncForm: false });
+      if (newItem.category === cat) {
+        setNewItem((prev) => ({ ...prev, category: nextCategories[0] || '' }));
+      }
+      flash(`Removed category "${cat}".`);
     } catch (err) {
       setErrorMsg(err.message);
     }
@@ -1305,9 +1351,74 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
               </div>
             )}
 
-            {/* TAB 2: DISHES, PHOTO UPLOAD, VARIANTS & TOPPINGS */}
+            {/* TAB 2: CATEGORIES, DISHES, PHOTO UPLOAD, VARIANTS & TOPPINGS */}
             {tab === 'menu' && (
-              <div className="grid-2" style={{ alignItems: 'start' }}>
+              <div style={{ display: 'grid', gap: 16 }}>
+                {/* Simple Category Manager */}
+                <div className="card" style={{ padding: 18, display: 'grid', gap: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <h2 style={{ margin: 0, fontSize: '1.08rem' }}>
+                      Menu Categories ({venueCategories.length})
+                    </h2>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+                      Add categories here, then pick one when adding dishes below
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {venueCategories.map((cat) => (
+                      <span
+                        key={cat}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '6px 10px',
+                          borderRadius: 99,
+                          background: 'var(--surface-muted)',
+                          border: '1px solid var(--border)',
+                          fontSize: '0.84rem',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {cat}
+                        {venueCategories.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label={`Remove category ${cat}`}
+                            onClick={() => handleRemoveCategory(cat)}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              padding: 0,
+                              display: 'grid',
+                              placeItems: 'center',
+                              color: '#be123c',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+
+                  <form onSubmit={handleAddCategory} style={{ display: 'flex', gap: 8, maxWidth: 460 }}>
+                    <input
+                      className="input"
+                      placeholder="New category name (e.g. Desserts)"
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn-dark btn-sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+                      <Plus size={14} />
+                      Add Category
+                    </button>
+                  </form>
+                </div>
+
+                <div className="grid-2" style={{ alignItems: 'start' }}>
                 <form className="card" style={{ padding: 20, display: 'grid', gap: 12 }} onSubmit={handleAddDish}>
                   <h2 style={{ margin: 0, fontSize: '1.12rem' }}>Add Dish & Photo</h2>
 
@@ -1324,12 +1435,18 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                   <div className="grid-2">
                     <div>
                       <label className="label">Category</label>
-                      <input
-                        className="input"
+                      <select
+                        className="select"
                         required
-                        value={newItem.category}
+                        value={venueCategories.includes(newItem.category) ? newItem.category : venueCategories[0]}
                         onChange={(e) => setNewItem({ ...newItem, category: e.target.value })}
-                      />
+                      >
+                        {venueCategories.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                     <div>
                       <label className="label">Base Price (₹ INR)</label>
@@ -1531,6 +1648,7 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
                       </div>
                     );
                   })}
+                </div>
                 </div>
               </div>
             )}
@@ -1784,12 +1902,21 @@ export function PrivateAdmin({ ownerSlug = '', urlCode = '', navigate }) {
               <div className="grid-2">
                 <div>
                   <label className="label">Category</label>
-                  <input
-                    className="input"
+                  <select
+                    className="select"
                     required
                     value={editingItem.category}
                     onChange={(e) => setEditingItem({ ...editingItem, category: e.target.value })}
-                  />
+                  >
+                    {venueCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                    {editingItem.category && !venueCategories.includes(editingItem.category) && (
+                      <option value={editingItem.category}>{editingItem.category}</option>
+                    )}
+                  </select>
                 </div>
                 <div>
                   <label className="label">Base Price (₹ INR)</label>

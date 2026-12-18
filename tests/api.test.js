@@ -320,6 +320,34 @@ test('Owner panel auth, dish photo upload, Today\'s Special, required name, and 
     assert.equal(seededSaffronRes.status, 200);
     const seededSaffron = await seededSaffronRes.json();
     assert.ok(seededSaffron.todaysSpecial && seededSaffron.todaysSpecial.name);
+
+    // 13. Owner can add and remove menu categories cleanly
+    const addCatRes = await fetch(`${srv.baseUrl}/api/admin/venues/${venue.slug}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ownerToken,
+      },
+      body: JSON.stringify({ categories: ['Bakery', 'Drinks', 'Desserts'] }),
+    });
+    assert.equal(addCatRes.status, 200);
+    const afterAddCat = await (await fetch(`${srv.baseUrl}/api/menus/${venue.slug}`)).json();
+    assert.deepEqual(afterAddCat.venue.categories, ['Bakery', 'Drinks', 'Desserts']);
+
+    // Removing 'Bakery' reassigns dish1 ('Masala Bun Maska') to first remaining category ('Drinks')
+    const removeCatRes = await fetch(`${srv.baseUrl}/api/admin/venues/${venue.slug}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ownerToken,
+      },
+      body: JSON.stringify({ categories: ['Drinks', 'Desserts'] }),
+    });
+    assert.equal(removeCatRes.status, 200);
+    const afterRemoveCat = await (await fetch(`${srv.baseUrl}/api/menus/${venue.slug}`)).json();
+    assert.deepEqual(afterRemoveCat.venue.categories, ['Drinks', 'Desserts']);
+    const movedDish = afterRemoveCat.menuItems.find((m) => m.id === dish1.id);
+    assert.equal(movedDish.category, 'Drinks');
   } finally {
     if (uploadedFilePath && fs.existsSync(uploadedFilePath)) {
       fs.unlinkSync(uploadedFilePath);
